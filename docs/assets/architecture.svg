@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="640" viewBox="0 0 1200 640" role="img" aria-label="RippleGuard architecture: everything runs on Atlassian Forge">
+  <defs>
+    <style>
+      .box{rx:12;stroke-width:1.5}
+      .h{font:700 17px 'Segoe UI',Inter,Helvetica,Arial,sans-serif;fill:#172B4D}
+      .s{font:500 13px 'Segoe UI',Inter,Helvetica,Arial,sans-serif;fill:#44546F}
+      .tag{font:700 12px 'Segoe UI',Inter,Helvetica,Arial,sans-serif;letter-spacing:1.4px}
+      .flow{fill:none;stroke:#0C66E4;stroke-width:2;stroke-dasharray:6 6;animation:f 1.8s linear infinite;marker-end:url(#a)}
+      @keyframes f{to{stroke-dashoffset:-24}}
+    </style>
+    <marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#0C66E4"/></marker>
+  </defs>
+  <rect width="1200" height="640" rx="18" fill="#F7F8F9"/>
+  <!-- Forge boundary -->
+  <rect x="24" y="24" width="1152" height="592" rx="16" fill="none" stroke="#22A06B" stroke-width="2.5" stroke-dasharray="10 8"/>
+  <rect x="44" y="12" width="330" height="26" rx="13" fill="#22A06B"/>
+  <text x="209" y="30" text-anchor="middle" class="tag" fill="#fff">ATLASSIAN FORGE · ZERO EGRESS</text>
+
+  <!-- Surfaces -->
+  <text x="60" y="78" class="tag" fill="#626F86">SURFACES</text>
+  <g>
+    <rect class="box" x="60" y="92" width="250" height="78" fill="#fff" stroke="#DFE1E6"/>
+    <text x="78" y="122" class="h">Jira issue panel</text><text x="78" y="146" class="s">Impact Radar · Risk · Gate · Audit</text>
+    <rect class="box" x="60" y="184" width="250" height="78" fill="#fff" stroke="#DFE1E6"/>
+    <text x="78" y="214" class="h">Jira global page</text><text x="78" y="238" class="s">What-If · Portfolio · Settings · Seed</text>
+    <rect class="box" x="60" y="276" width="250" height="78" fill="#E9F2FF" stroke="#85B8FF"/>
+    <text x="78" y="306" class="h">Rovo agent + skill</text><text x="78" y="330" class="s">@RippleGuard · eco-impact-triage</text>
+    <rect class="box" x="60" y="368" width="250" height="78" fill="#F3F0FF" stroke="#B8ACF6"/>
+    <text x="78" y="398" class="h">rovo:mcp server</text><text x="78" y="422" class="s">ERP · Rovo Studio · AI clients</text>
+    <rect class="box" x="60" y="460" width="250" height="78" fill="#FFECEB" stroke="#FD9891"/>
+    <text x="78" y="490" class="h">Workflow validator</text><text x="78" y="514" class="s">Hard production gate</text>
+    <rect class="box" x="60" y="552" width="250" height="50" fill="#fff" stroke="#DFE1E6"/>
+    <text x="78" y="583" class="h">Trigger → Queue (autopilot)</text>
+  </g>
+
+  <!-- Core -->
+  <text x="420" y="78" class="tag" fill="#626F86">RIPPLEGUARD ENGINE</text>
+  <rect class="box" x="420" y="92" width="360" height="510" fill="#fff" stroke="#0C66E4"/>
+  <text x="440" y="124" class="h">Analysis orchestrator</text>
+  <text x="440" y="148" class="s">gather (parallel, permission-aware) → reason → persist</text>
+  <g font-family="Segoe UI,Inter,Helvetica,Arial,sans-serif">
+    <rect x="440" y="166" width="320" height="40" rx="8" fill="#F1F2F4"/><text x="456" y="191" class="s">Part extraction · change intent · safety signals</text>
+    <rect x="440" y="214" width="320" height="40" rx="8" fill="#F1F2F4"/><text x="456" y="239" class="s">Class I/II · FFF · FAI / PPAP / validation</text>
+    <rect x="440" y="262" width="320" height="40" rx="8" fill="#F1F2F4"/><text x="456" y="287" class="s">Explainable risk 0–100 · delay critical path</text>
+    <rect x="440" y="310" width="320" height="40" rx="8" fill="#F1F2F4"/><text x="456" y="335" class="s">Approver routing · workload balancing</text>
+    <rect x="440" y="358" width="320" height="40" rx="8" fill="#F1F2F4"/><text x="456" y="383" class="s">Disposition &amp; effectivity advisor</text>
+    <rect x="440" y="406" width="320" height="40" rx="8" fill="#F1F2F4"/><text x="456" y="431" class="s">SOP redline drafter (old vs new spec)</text>
+    <rect x="440" y="454" width="320" height="40" rx="8" fill="#F1F2F4"/><text x="456" y="479" class="s">ISO 9001 / 13485 / QMSR clause matrix</text>
+    <rect x="440" y="502" width="320" height="40" rx="8" fill="#DCFFF1"/><text x="456" y="527" class="s">SHA-256 hash-chained audit ledger</text>
+    <rect x="440" y="550" width="320" height="40" rx="8" fill="#E9F2FF"/><text x="456" y="575" class="s">Forge LLM narrative (template fallback)</text>
+  </g>
+
+  <!-- Data -->
+  <text x="890" y="78" class="tag" fill="#626F86">ATLASSIAN DATA (asUser)</text>
+  <rect class="box" x="890" y="92" width="270" height="78" fill="#fff" stroke="#DFE1E6"/>
+  <text x="908" y="122" class="h">Teamwork Graph</text><text x="908" y="146" class="s">linked pages · workload · ripples</text>
+  <rect class="box" x="890" y="184" width="270" height="78" fill="#fff" stroke="#DFE1E6"/>
+  <text x="908" y="214" class="h">Confluence</text><text x="908" y="238" class="s">CQL where-used · SOPs · BOMs · reports</text>
+  <rect class="box" x="890" y="276" width="270" height="78" fill="#fff" stroke="#DFE1E6"/>
+  <text x="908" y="306" class="h">Jira</text><text x="908" y="330" class="s">JQL · sub-tasks · links · properties</text>
+  <rect class="box" x="890" y="368" width="270" height="78" fill="#fff" stroke="#DFE1E6"/>
+  <text x="908" y="398" class="h">Jira Service Management</text><text x="908" y="422" class="s">supplier requests · POs</text>
+  <rect class="box" x="890" y="460" width="270" height="142" fill="#DCFFF1" stroke="#4BCE97"/>
+  <text x="908" y="490" class="h">Forge KVS</text><text x="908" y="514" class="s">config · analyses · part holds</text><text x="908" y="536" class="s">immutable ledger · sample manifest</text>
+
+  <!-- flows -->
+  <path class="flow" d="M312 131 C360 131 380 140 418 150"/>
+  <path class="flow" d="M312 223 C360 223 380 200 418 190"/>
+  <path class="flow" d="M312 315 C360 315 380 300 418 300"/>
+  <path class="flow" d="M312 407 C360 407 380 400 418 400"/>
+  <path class="flow" d="M312 499 C360 499 380 500 418 500"/>
+  <path class="flow" d="M312 577 C360 577 380 560 418 560"/>
+  <path class="flow" d="M782 200 C830 200 850 131 888 131"/>
+  <path class="flow" d="M782 240 C830 240 850 223 888 223"/>
+  <path class="flow" d="M782 300 C830 300 850 315 888 315"/>
+  <path class="flow" d="M782 360 C830 360 850 407 888 407"/>
+  <path class="flow" d="M782 520 C830 520 850 531 888 531"/>
+</svg>

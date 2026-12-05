@@ -1,0 +1,27 @@
+{
+  "name": "rippleguard-ui",
+  "version": "1.0.0",
+  "private": true,
+  "description": "RippleGuard Custom UI (Forge): Impact Radar issue panel + global page",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --mode issue-panel",
+    "dev:panel": "vite --mode issue-panel",
+    "dev:page": "vite --mode global-page --port 5174",
+    "build": "npm run build:panel && npm run build:page",
+    "build:panel": "vite build --mode issue-panel",
+    "build:page": "vite build --mode global-page",
+    "preview:panel": "vite preview --mode issue-panel",
+    "preview:page": "vite preview --mode global-page"
+  },
+  "dependencies": {
+    "@forge/bridge": "^7.4.0",
+    "d3-force": "^3.0.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.4.1",
+    "vite": "^6.3.5"
+  }
+}
