@@ -28,7 +28,7 @@ function deepFreeze(o) {
 
 /** Default configuration, exactly as specified in the architecture contract. Deep-frozen: use mergeConfig() to get a mutable copy. */
 export const DEFAULT_CONFIG = deepFreeze({
-  partNumberPattern: '\\b[A-Z]{1,5}-?[A-Z]?\\d{2,6}(?:-[A-Z0-9]{1,4})?\\b',
+  partNumberPattern: '\\b[A-Z]{1,5}-?[A-Z]?\\d{2,6}[A-Z]?(?:-[A-Z0-9]{1,4})?\\b',
   ecoDetection: {
     labels: ['eco', 'rippleguard'],
     issueTypeNames: ['ECO', 'Engineering Change', 'Change Order', 'ECR'],

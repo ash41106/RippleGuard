@@ -19,7 +19,7 @@ import { ECO_ISSUE } from './fixtures/sample.js';
 // ---------------------------------------------------------------- config
 
 test('DEFAULT_CONFIG matches the contract and is frozen', () => {
-  assert.equal(DEFAULT_CONFIG.partNumberPattern, '\\b[A-Z]{1,5}-?[A-Z]?\\d{2,6}(?:-[A-Z0-9]{1,4})?\\b');
+  assert.equal(DEFAULT_CONFIG.partNumberPattern, '\\b[A-Z]{1,5}-?[A-Z]?\\d{2,6}[A-Z]?(?:-[A-Z0-9]{1,4})?\\b');
   assert.deepEqual(DEFAULT_CONFIG.ecoDetection.labels, ['eco', 'rippleguard']);
   assert.deepEqual(DEFAULT_CONFIG.gatedStatuses, ['Ready for Production', 'Released', 'Done', 'Closed', 'Implemented']);
   assert.equal(DEFAULT_CONFIG.departments.regulatory.leadDays, 10);
@@ -239,4 +239,11 @@ test('normalizeProfile fills defaults and rejects bad values', () => {
   assert.equal(p.interchangeable, null);
   assert.deepEqual(p.inventory, [{ location: 'wip', qty: 0 }]);
   assert.equal(normalizeProfile(null).effectivity.type, 'date');
+});
+
+test('extractParts matches letter-suffixed part numbers like TRM-08A', () => {
+  assert.deepStrictEqual(
+    extractParts('Replace BC-X200 and TRM-08A with BC-Y350 per ISO-9001', undefined, ['ENG-42']),
+    ['BC-X200', 'TRM-08A', 'BC-Y350']
+  );
 });

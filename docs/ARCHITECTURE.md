@@ -174,7 +174,7 @@ KVS key `hold:{PARTNORM}:{ecoKey}`, where `PARTNORM` is the part in upper case w
 KVS key `config`, merged over `DEFAULT_CONFIG`.
 ```js
 {
-  partNumberPattern: '\\b[A-Z]{1,5}-?[A-Z]?\\d{2,6}(?:-[A-Z0-9]{1,4})?\\b',
+  partNumberPattern: '\\b[A-Z]{1,5}-?[A-Z]?\\d{2,6}[A-Z]?(?:-[A-Z0-9]{1,4})?\\b',
   ecoDetection: { labels: ['eco','rippleguard'], issueTypeNames: ['ECO','Engineering Change','Change Order','ECR'], summaryPrefixes: ['ECO','ECR'] },
   autopilotLabel: 'rippleguard',
   gatedStatuses: ['Ready for Production','Released','Done','Closed','Implemented'],

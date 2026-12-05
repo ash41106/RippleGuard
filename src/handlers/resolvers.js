@@ -103,6 +103,8 @@ define('panel.getState', async (_p, context) => {
   }
   return {
     issueKey,
+    issueSummary: issue?.fields?.summary || '',
+    issueStatus: issue?.fields?.status?.name || null,
     isEco: eco,
     profile,
     profileStored: stored,
