@@ -1,0 +1,9 @@
+node_modules/
+static/ui/node_modules/
+static/ui/build/
+.env
+.env.*
+*.log
+.DS_Store
+coverage/
+.forge/

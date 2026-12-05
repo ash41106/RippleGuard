@@ -1,0 +1,12 @@
+export const uiResolver = async () => ({});
+export const productionGate = async () => ({ result: true });
+export const issueTrigger = async () => {};
+export const pipelineConsumer = async () => {};
+export const checkChangeImpact = async () => ({});
+export const listActiveEcoHolds = async () => ({});
+export const getEcoGateStatus = async () => ({});
+export const simulatePartChange = async () => ({});
+export const analyzeEcoImpact = async () => ({});
+export const createEcoApprovals = async () => ({});
+export const postSopRedlines = async () => ({});
+export const publishAuditReport = async () => ({});

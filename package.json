@@ -1,0 +1,28 @@
+{
+  "name": "rippleguard",
+  "version": "1.0.0",
+  "private": true,
+  "description": "RippleGuard: zero-egress Engineering Change Order impact radar for Jira & Confluence (Atlassian Forge)",
+  "license": "MIT",
+  "author": "Ashpreet Singh Saini",
+  "main": "src/index.js",
+  "scripts": {
+    "test": "node --test test/",
+    "lint": "forge lint",
+    "ui:install": "npm --prefix static/ui install",
+    "ui:build": "npm --prefix static/ui run build",
+    "build": "npm run ui:build",
+    "deploy": "npm run build && forge deploy",
+    "deploy:prod": "npm run build && forge deploy -e production"
+  },
+  "dependencies": {
+    "@forge/api": "^8.5.1",
+    "@forge/events": "^2.0.0",
+    "@forge/kvs": "^2.1.3",
+    "@forge/llm": "^1.1.0",
+    "@forge/resolver": "^2.0.2"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
