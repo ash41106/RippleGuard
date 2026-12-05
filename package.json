@@ -7,8 +7,9 @@
   "author": "Ashpreet Singh Saini",
   "main": "src/index.js",
   "scripts": {
-    "test": "node --test test/",
+    "test": "node --test \"test/*.test.js\"",
     "lint": "forge lint",
+    "smoke": "node scripts/smoke-integration.mjs",
     "ui:install": "npm --prefix static/ui install",
     "ui:build": "npm --prefix static/ui run build",
     "build": "npm run ui:build",
