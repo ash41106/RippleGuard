@@ -1,12 +1,16 @@
-export const uiResolver = async () => ({});
-export const productionGate = async () => ({ result: true });
-export const issueTrigger = async () => {};
-export const pipelineConsumer = async () => {};
-export const checkChangeImpact = async () => ({});
-export const listActiveEcoHolds = async () => ({});
-export const getEcoGateStatus = async () => ({});
-export const simulatePartChange = async () => ({});
-export const analyzeEcoImpact = async () => ({});
-export const createEcoApprovals = async () => ({});
-export const postSopRedlines = async () => ({});
-export const publishAuditReport = async () => ({});
+/**
+ * Forge function handlers. Every `handler: index.<name>` in manifest.yml is exported here.
+ */
+export { uiResolver } from './handlers/resolvers.js';
+export { productionGate } from './handlers/validator.js';
+export { issueTrigger, pipelineConsumer } from './handlers/autopilot.js';
+export {
+  checkChangeImpact,
+  listActiveEcoHolds,
+  getEcoGateStatus,
+  simulatePartChange,
+  analyzeEcoImpact,
+  createEcoApprovals,
+  postSopRedlines,
+  publishAuditReport
+} from './handlers/actions.js';

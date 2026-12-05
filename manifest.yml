@@ -264,6 +264,8 @@ permissions:
     - read:space:confluence
     - read:comment:confluence
     - write:comment:confluence
+    - read:confluence-content.permission
+    - delete:page:confluence
     # Teamwork Graph (read-only, permission-aware)
     - read:graph:issue:jira
     - read:graph:project:jira
