@@ -16,7 +16,8 @@ export function normalizePart(part) {
   return String(part || '')
     .trim()
     .toUpperCase()
-    .replace(/[^A-Z0-9]/g, '_');
+    .replace(/[^A-Z0-9]/g, '_')
+    .slice(0, 120); // keep hold keys well under the 500-char KVS key limit
 }
 
 /** Clean a user-supplied part number for display/search (keeps hyphens). */

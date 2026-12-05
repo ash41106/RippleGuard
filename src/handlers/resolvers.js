@@ -95,7 +95,11 @@ define('panel.getState', async (_p, context) => {
         logError('panel.gate', err, { issueKey });
         return { state: 'blocked', reasons: [`Gate could not be evaluated: ${err.message}`], pending: [], warnings: [], approvals: [] };
       }),
-      ledgerSummary(issueKey)
+      ledgerSummary(issueKey).catch((err) => {
+        // The ledger is secondary information: a KVS hiccup must not blank the whole panel.
+        logError('panel.ledger', err, { issueKey });
+        return { count: 0, valid: false, headHash: null, brokenAt: null, lastEvent: null };
+      })
     ]);
     gate = g;
     approvals = g.approvals || [];

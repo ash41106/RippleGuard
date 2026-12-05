@@ -162,8 +162,10 @@ export async function gatherImpacts(ctx) {
   const workload = { ...(twg.workload || {}) };
   const missing = approverIds.filter((id) => workload[id] === undefined).slice(0, 10);
   if (missing.length && dl.remaining() > 3000) {
+    // Each count is bounded by the remaining analysis budget (resolvers die at 25 s).
     await mapLimit(missing, 4, async (id) => {
-      const n = await jira.countJql(as, `assignee = ${quote(id)} AND statusCategory != Done`);
+      if (dl.remaining() < 3000) return;
+      const n = await jira.countJql(as, `assignee = ${quote(id)} AND statusCategory != Done`, { timeoutMs: dl.budget(3000) });
       if (typeof n === 'number') workload[id] = n;
     });
   }
@@ -386,7 +388,7 @@ async function filterForUser(accountId, { documents, tickets, conflicts }, warni
   }
   const [allowedDocs, allowedIssues] = await Promise.all([
     mapLimit(documents, 5, async (d) => ((await confluence.canUserReadPage(accountId, d.id)) ? d : null)),
-    jira.filterBrowsableIssueIds(accountId, [...tickets.map((t) => t.id), ...conflicts.map((c) => c.id)]).catch((err) => {
+    jira.filterBrowsableIssueIds(accountId, [...tickets.map((t) => t.id), ...conflicts.map((c) => c.id)], Object.fromEntries([...tickets, ...conflicts].map((x) => [String(x.id), x.key]))).catch((err) => {
       logError('analysis.permissionCheck', err);
       return new Set();
     })
@@ -488,7 +490,7 @@ export async function runAnalysis({ issueKey, accountId = null, mode = 'user', c
   const ecoKey = issue.key;
 
   if (mode === 'app') {
-    const allowed = await jira.filterBrowsableIssueIds(accountId, [issue.id]);
+    const allowed = await jira.filterBrowsableIssueIds(accountId, [issue.id], { [String(issue.id)]: issue.key });
     if (!allowed.has(String(issue.id))) throw new AppError(ErrorCodes.FORBIDDEN, `The initiating user cannot view ${ecoKey}.`);
   }
   if (cloudId) await kvSet('cloudId', cloudId).catch(() => {});

@@ -6,7 +6,7 @@
  * every function returns { status: 'ok'|'empty'|'error'|'skipped', items, detail }.
  * Requests run asUser only (requestTeamworkGraph is not available asApp), so results are permission-aware.
  */
-import { graphql, mapLimitSettled, logError, log } from './http.js';
+import { graphql, mapLimitSettled, withTimeout, logError, log } from './http.js';
 
 const CLOUD_ID_RE = /^[a-zA-Z0-9-]{8,64}$/;
 const NUM_RE = /^\d+$/;
@@ -198,7 +198,10 @@ export async function enrich({ cloudId, issueId, pageIds = [], accountIds = [], 
 /** Safe wrapper used by the orchestrator. */
 export async function enrichSafe(input) {
   try {
-    return await enrich(input);
+    // enrich() runs several sequential query variants with a 1.5 s floor each, so it can overrun its
+    // nominal timeoutMs by several seconds; enforce a hard cap so the 25 s resolver limit is respected.
+    const cap = Math.max(1000, (input?.timeoutMs ?? 6000) + 500);
+    return await withTimeout(enrich(input), cap, 'teamwork graph enrichment');
   } catch (err) {
     logError('twg.enrich', err);
     return { status: 'error', items: [], detail: err.message, documents: [], workload: {} };

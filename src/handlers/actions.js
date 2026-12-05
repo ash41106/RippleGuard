@@ -3,14 +3,14 @@
  * Interactive callers run asUser. Read-only tools (GET) fall back to asApp only when the user context
  * is unavailable (external MCP clients), and then return only non-sensitive data.
  */
-import { AppError, ErrorCodes, ProductError, toErrorInfo, log, logError } from '../services/http.js';
+import { AppError, ErrorCodes, ProductError, toErrorInfo, mapLimitSettled, log, logError } from '../services/http.js';
 import * as jira from '../services/jira.js';
 import { runAnalysis, simulate } from '../services/analysis.js';
 import { createApprovals, evaluateGate } from '../services/approvalsService.js';
 import { postRedlines } from '../services/redlineService.js';
 import { publishReport } from '../services/reportService.js';
 import { getHoldsForPart, listHolds, kvSet } from '../services/storage.js';
-import { normalizeIssueKey, cleanPart, unique, truncate } from '../services/util.js';
+import { normalizeIssueKey, cleanPart, unique, truncate, chunk } from '../services/util.js';
 
 /* ------------------------------------------------------------- helpers */
 
@@ -31,7 +31,14 @@ function cloudIdOf(payload) {
 /** True when asUser failed because there is no usable user context (external MCP clients). */
 function isUserContextFailure(err) {
   if (err instanceof ProductError) return err.status === 401;
-  return /asUser|user context|no user|authori[sz]/i.test(String(err?.message || ''));
+  // @forge/api throws NeedsAuthenticationError('Authentication Required') when asUser() has no user.
+  if (err?.name === 'NEEDS_AUTHENTICATION_ERR') return true;
+  return /asUser|user context|no user|authori[sz]|authenticat/i.test(String(err?.message || ''));
+}
+
+/** Invoking user of a Rovo action / MCP tool (shape differs between invocation surfaces). */
+function actorOf(context, payload) {
+  return context?.accountId || context?.principal?.accountId || payload?.context?.accountId || null;
 }
 
 /** Run an action body and convert failures into a relayable error object. */
@@ -108,19 +115,33 @@ function holdView(h, restricted = false) {
   };
 }
 
-/** Which ECO keys can the caller see? null = unknown (no user context). */
+/**
+ * Which ECO keys can the caller see? Unknown keys count as NOT visible (their holds are returned
+ * restricted), so a missing user context (external MCP client) never reveals ECO details.
+ */
 async function visibleKeys(keys) {
-  const list = unique(keys.map(normalizeIssueKey).filter(Boolean)).slice(0, 50);
-  if (!list.length) return new Set();
-  try {
-    const issues = await jira.searchJql('user', `key in (${list.join(',')})`, { fields: ['summary'], max: 50 });
-    return new Set(issues.map((i) => i.key));
-  } catch (err) {
-    if (isUserContextFailure(err)) return null;
-    // a deleted key breaks `key in`; treat as unknown rather than hiding everything
-    logError('actions.visibleKeys', err);
-    return null;
+  const list = unique(keys.map(normalizeIssueKey).filter(Boolean));
+  const visible = new Set();
+  if (!list.length) return visible;
+  const failed = [];
+  for (const part of chunk(list, 50).slice(0, 4)) {
+    try {
+      const issues = await jira.searchJql('user', `key in (${part.join(',')})`, { fields: ['summary'], max: 50, timeoutMs: 6000 });
+      for (const i of issues) visible.add(i.key);
+    } catch (err) {
+      if (isUserContextFailure(err)) return visible;
+      // A deleted (or invisible) key makes `key in (...)` fail as a whole: check those keys one by one (bounded).
+      logError('actions.visibleKeys', err);
+      failed.push(...part);
+    }
   }
+  if (failed.length) {
+    await mapLimitSettled(failed.slice(0, 20), 5, async (key) => {
+      const i = await jira.getIssue('user', key, ['summary']);
+      if (i?.key) visible.add(i.key);
+    });
+  }
+  return visible;
 }
 
 /* ------------------------------------------------------------- actions */
@@ -134,7 +155,7 @@ export async function checkChangeImpact(payload, context) {
     const all = await listHolds({ activeOnly: true, max: 2000 });
     const asProposed = all.filter((h) => cleanPart(h.proposedPart || '') === part);
     const visible = await visibleKeys([...direct, ...asProposed].map((h) => h.ecoKey));
-    const view = (h) => holdView(h, visible ? !visible.has(h.ecoKey) : false);
+    const view = (h) => holdView(h, !visible.has(h.ecoKey));
     const holds = direct.map(view);
     const incoming = asProposed.map(view);
     let recommendation;
@@ -159,8 +180,8 @@ export async function listActiveEcoHolds(payload, context) {
   return run('list-active-eco-holds', async () => {
     const limit = Math.max(1, Math.min(100, Number(payload?.limit) || 25));
     const holds = (await listHolds({ activeOnly: true, max: 2000 })).sort((a, b) => (b.riskScore ?? 0) - (a.riskScore ?? 0));
-    const visible = await visibleKeys(holds.map((h) => h.ecoKey));
-    const items = holds.slice(0, limit).map((h) => holdView(h, visible ? !visible.has(h.ecoKey) : false));
+    const visible = await visibleKeys(holds.slice(0, limit).map((h) => h.ecoKey));
+    const items = holds.slice(0, limit).map((h) => holdView(h, !visible.has(h.ecoKey)));
     const parts = unique(holds.map((h) => h.part));
     const summary = holds.length
       ? `${parts.length} part(s) on active ECO hold across ${unique(holds.map((h) => h.ecoKey)).length} ECO(s). Highest risk: ${items
@@ -178,7 +199,7 @@ export async function getEcoGateStatus(payload, context) {
     let gate;
     let restricted = false;
     try {
-      gate = await evaluateGate(issueKey, { as: 'user', actorAccountId: context?.accountId });
+      gate = await evaluateGate(issueKey, { as: 'user', actorAccountId: actorOf(context, payload) });
     } catch (err) {
       if (!isUserContextFailure(err)) throw err;
       // External MCP client without user context: read-only app fallback, non-sensitive fields only.
@@ -209,12 +230,12 @@ export async function simulatePartChange(payload, context) {
     let sim;
     let restricted = false;
     try {
-      sim = await simulate(input, context?.accountId, { mode: 'user', cloudId });
+      sim = await simulate(input, actorOf(context, payload), { mode: 'user', cloudId });
     } catch (err) {
       if (!isUserContextFailure(err)) throw err;
       // asApp read-only fallback filtered by the caller's permissions (empty when no account is known).
-      sim = await simulate(input, context?.accountId || null, { mode: 'app', cloudId });
-      restricted = !context?.accountId;
+      sim = await simulate(input, actorOf(context, payload), { mode: 'app', cloudId });
+      restricted = !actorOf(context, payload);
     }
     const out = compactAnalysis(sim);
     if (restricted) {
@@ -229,7 +250,7 @@ export async function simulatePartChange(payload, context) {
 export async function analyzeEcoImpact(payload, context) {
   return run('analyze-eco-impact', async () => {
     const issueKey = resolveIssueKey(payload);
-    const analysis = await runAnalysis({ issueKey, accountId: context?.accountId, mode: 'user', cloudId: cloudIdOf(payload) });
+    const analysis = await runAnalysis({ issueKey, accountId: actorOf(context, payload), mode: 'user', cloudId: cloudIdOf(payload) });
     return { ...compactAnalysis(analysis), summary: `${analysisSummary(analysis, `Analysis of ${issueKey}`)} The analysis was saved and the part hold updated.` };
   });
 }
@@ -237,7 +258,7 @@ export async function analyzeEcoImpact(payload, context) {
 export async function createEcoApprovals(payload, context) {
   return run('create-eco-approvals', async () => {
     const issueKey = resolveIssueKey(payload);
-    const res = await createApprovals({ issueKey, accountId: context?.accountId, as: 'user' });
+    const res = await createApprovals({ issueKey, accountId: actorOf(context, payload), as: 'user' });
     const fmt = (a) => ({ key: a.key, department: a.departmentLabel, assignee: a.assignee?.displayName || null, status: a.status, url: a.url });
     const summary = `${res.created.length} approval(s) created${res.created.length ? `: ${res.created.map((a) => `${a.departmentLabel} ${a.key}${a.assignee?.displayName ? ` → ${a.assignee.displayName}` : ''}`).join(', ')}` : ''}; ${res.existing.length} already existed. Gate: ${res.gate.state.toUpperCase()}.${res.warnings.length ? ` Warnings: ${res.warnings.join(' ')}` : ''}`;
     return { issueKey, created: res.created.map(fmt), existing: res.existing.map(fmt), gate: { state: res.gate.state, reasons: res.gate.reasons }, warnings: res.warnings, summary };
@@ -247,7 +268,7 @@ export async function createEcoApprovals(payload, context) {
 export async function postSopRedlines(payload, context) {
   return run('post-sop-redlines', async () => {
     const issueKey = resolveIssueKey(payload);
-    const res = await postRedlines({ issueKey, accountId: context?.accountId, as: 'user' });
+    const res = await postRedlines({ issueKey, accountId: actorOf(context, payload), as: 'user' });
     const summary = `Posted redline comments on ${res.posted.length} document(s)${res.posted.length ? `: ${res.posted.map((p) => `${p.title} (${p.changes} change(s))`).join(', ')}` : ''}. Skipped ${res.skipped.length}${res.skipped.length ? `: ${res.skipped.map((s) => `${s.title} - ${s.reason}`).join('; ')}` : ''}.`;
     return { issueKey, posted: res.posted, skipped: res.skipped, summary };
   });
@@ -256,7 +277,7 @@ export async function postSopRedlines(payload, context) {
 export async function publishAuditReport(payload, context) {
   return run('publish-audit-report', async () => {
     const issueKey = resolveIssueKey(payload);
-    const res = await publishReport({ issueKey, accountId: context?.accountId, as: 'user' });
+    const res = await publishReport({ issueKey, accountId: actorOf(context, payload), as: 'user' });
     return { issueKey, pageId: res.pageId, title: res.title, url: res.url, summary: `Published "${res.title}" to Confluence: ${res.url}. It is linked from ${issueKey}.` };
   });
 }

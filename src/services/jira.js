@@ -1,7 +1,7 @@
 /**
  * Jira Platform REST v3 repository. Every function takes `as` ('user' | 'app') first.
  */
-import { request, route, ProductError, log, logError } from './http.js';
+import { request, route, ProductError, mapLimit, log, logError } from './http.js';
 import { kvGet, kvSet, cacheGet, cacheSet } from './storage.js';
 import { chunk, unique } from './util.js';
 
@@ -32,9 +32,9 @@ export async function searchJql(as, jql, { fields = ['summary', 'status'], max =
 }
 
 /** Approximate count of issues matching a JQL (cheap). Returns null on failure. */
-export async function countJql(as, jql) {
+export async function countJql(as, jql, { timeoutMs = 5000 } = {}) {
   try {
-    const res = await post(as, route`/rest/api/3/search/approximate-count`, { jql }, { timeoutMs: 5000 });
+    const res = await post(as, route`/rest/api/3/search/approximate-count`, { jql }, { timeoutMs, retries: 0 });
     return typeof res?.count === 'number' ? res.count : null;
   } catch (err) {
     logError('jira.countJql', err);
@@ -190,24 +190,23 @@ export async function searchUsers(as, query, max = 20) {
 export async function resolveUserNames(as, accountIds) {
   const ids = unique(accountIds).slice(0, 40);
   const out = {};
-  await Promise.all(
-    ids.map(async (id) => {
-      try {
-        const cached = await cacheGet(`user:${id}`);
-        if (cached) {
-          out[id] = cached;
-          return;
-        }
-        const u = await getUser(as, id);
-        const value = { displayName: u?.displayName || null, avatarUrl: u?.avatarUrls?.['48x48'] || null };
-        out[id] = value;
-        await cacheSet(`user:${id}`, value, 3600_000);
-      } catch (err) {
-        logError('jira.resolveUser', err, { accountId: id });
-        out[id] = { displayName: null, avatarUrl: null };
+  // Bounded concurrency: up to 40 parallel user lookups would trip Jira rate limiting (429).
+  await mapLimit(ids, 6, async (id) => {
+    try {
+      const cached = await cacheGet(`user:${id}`);
+      if (cached) {
+        out[id] = cached;
+        return;
       }
-    })
-  );
+      const u = await getUser(as, id);
+      const value = { displayName: u?.displayName || null, avatarUrl: u?.avatarUrls?.['48x48'] || null };
+      out[id] = value;
+      await cacheSet(`user:${id}`, value, 3600_000);
+    } catch (err) {
+      logError('jira.resolveUser', err, { accountId: id });
+      out[id] = { displayName: null, avatarUrl: null };
+    }
+  });
   return out;
 }
 
@@ -229,19 +228,43 @@ export async function isJiraAdmin() {
 }
 
 /** Ids of issues (numeric strings) that `accountId` may browse. asApp. */
-export async function filterBrowsableIssueIds(accountId, issueIds) {
+/**
+ * Return the subset of issue ids the given user may browse (asApp, fail-closed).
+ * Primary: bulk `POST /rest/api/3/permissions/check`. Jira may refuse checking another
+ * user's permissions for some app configurations, so on failure fall back to a per-issue
+ * `GET /rest/api/3/user/permission/search` (needs the issue key → pass `keyById`).
+ * Anything that cannot be verified is treated as NOT visible.
+ * @param {string} accountId
+ * @param {Array<string|number>} issueIds
+ * @param {Record<string,string>} [keyById] map of issue id → issue key (enables fallback)
+ */
+export async function filterBrowsableIssueIds(accountId, issueIds, keyById = {}) {
   const ids = unique((issueIds || []).map((x) => Number(x)).filter((n) => Number.isFinite(n) && n > 0));
   const allowed = new Set();
   if (!accountId || !ids.length) return allowed;
-  for (const part of chunk(ids, 900)) {
-    const res = await post('app', route`/rest/api/3/permissions/check`, {
-      accountId,
-      projectPermissions: [{ issues: part, permissions: ['BROWSE_PROJECTS'] }]
-    });
-    for (const pp of res?.projectPermissions || []) {
-      if (pp.permission === 'BROWSE_PROJECTS') for (const id of pp.issues || []) allowed.add(String(id));
+  try {
+    for (const part of chunk(ids, 900)) {
+      const res = await post('app', route`/rest/api/3/permissions/check`, {
+        accountId,
+        projectPermissions: [{ issues: part, permissions: ['BROWSE_PROJECTS'] }]
+      });
+      for (const pp of res?.projectPermissions || []) {
+        if (pp.permission === 'BROWSE_PROJECTS') for (const id of pp.issues || []) allowed.add(String(id));
+      }
     }
+    return allowed;
+  } catch (err) {
+    logError('jira.permissionsCheck.bulk', err, { count: ids.length });
   }
+  const checkable = ids.map((id) => ({ id: String(id), key: keyById[String(id)] })).filter((x) => x.key).slice(0, 30);
+  await mapLimit(checkable, 5, async ({ id, key }) => {
+    try {
+      const users = await get('app', route`/rest/api/3/user/permission/search?accountId=${accountId}&permissions=BROWSE_PROJECTS&issueKey=${key}&maxResults=1`);
+      if (Array.isArray(users) && users.some((u) => u?.accountId === accountId)) allowed.add(id);
+    } catch (e) {
+      logError('jira.permissionsCheck.single', e, { key });
+    }
+  });
   return allowed;
 }
 
