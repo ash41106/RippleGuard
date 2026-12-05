@@ -1,0 +1,271 @@
+<div align="center">
+
+<img src="docs/assets/hero.svg" alt="RippleGuard: see the ripple before it hits the line" width="100%"/>
+
+<h3>The zero-egress Engineering Change Order impact radar for hardware teams on Jira &amp; Confluence</h3>
+
+<p>
+  <img alt="Atlassian Forge" src="https://img.shields.io/badge/Atlassian-Forge-0C66E4?style=for-the-badge&logo=atlassian&logoColor=white"/>
+  <img alt="Runs on Atlassian" src="https://img.shields.io/badge/Runs%20on-Atlassian-22A06B?style=for-the-badge"/>
+  <img alt="Rovo Agent" src="https://img.shields.io/badge/Rovo-Agent%20%2B%20Skill-8270DB?style=for-the-badge"/>
+  <img alt="MCP" src="https://img.shields.io/badge/MCP-rovo%3Amcp-6E5DC6?style=for-the-badge"/>
+  <img alt="Teamwork Graph" src="https://img.shields.io/badge/Teamwork-Graph-E2B203?style=for-the-badge"/>
+</p>
+<p>
+  <img alt="Tests" src="https://img.shields.io/badge/tests-57%20passing-22A06B?style=flat-square"/>
+  <img alt="Node" src="https://img.shields.io/badge/node-22%2B-339933?style=flat-square&logo=node.js&logoColor=white"/>
+  <img alt="React" src="https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=black"/>
+  <img alt="License" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square"/>
+  <img alt="Codegeist 2026" src="https://img.shields.io/badge/Codegeist-2026-FF5630?style=flat-square"/>
+</p>
+
+<b><a href="#-the-problem">Problem</a> · <a href="#-what-rippleguard-does">Features</a> · <a href="#-see-it">Screens</a> · <a href="#-architecture">Architecture</a> · <a href="#-quick-start">Quick start</a> · <a href="#-try-it-in-60-seconds">Try it</a> · <a href="#-rovo-agent--mcp">Rovo &amp; MCP</a></b>
+
+<br/><br/>
+
+<img src="docs/assets/tour.gif" alt="RippleGuard product tour" width="92%"/>
+
+</div>
+
+---
+
+## 🌊 The problem
+
+> *"Replace battery connector BC-X200 with BC-Y350."* One line in a ticket. It touches two assembly SOPs, an end-of-line test, a BOM, a 5,000-piece purchase order, a second ECO that is already changing the same part, and four departments that must sign off. **Miss one and the line builds the wrong battery pack.**
+
+- Engineering change orders consume **one third to one half of engineering capacity** (INSEAD, Loch &amp; Terwiesch).
+- ECOs cost a median **10% of total new-product-development spend** (APQC, 325 companies).
+- A change caught late costs **5–10× more** than one caught in design.
+- In regulated industries an uncontrolled change is an enforcement problem. **Design controls were the most-cited quality-system violation in 2024 FDA medical-device warning letters**. Since **Feb 2, 2026**, FDA's QMSR has aligned with ISO 13485, which requires every change to be reviewed, verified and approved *before* implementation.
+
+**Who has this problem?** Thousands of small and mid-size hardware teams: EV and e-mobility, medtech, robotics, contract manufacturers. They already run BOMs and SOPs in **Confluence** and ECOs in **Jira**, without a six-figure PLM system. Today, nothing connects those dots for them.
+
+| Existing option | Why it falls short |
+|---|---|
+| PLM connectors (Windchill, Aras, Arena) | Sync fields only, need a six-figure PLM, send data out by design |
+| QMS SaaS (Ketryx, etc.) | External SaaS, sales-led, built around risk registers rather than *change impact* |
+| Traceability apps (R4J, Xray) | No parts, BOMs, effectivity, disposition or supplier awareness |
+| JSM change management | ITIL change for IT, with no form/fit/function, where-used or disposition |
+
+## 🛡️ What RippleGuard does
+
+RippleGuard turns every proposed part change into an **explainable impact radar** inside Jira. It finds every affected SOP, BOM and supplier order, routes the change to the right approvers, **blocks release until the evidence exists**, and writes the audit pack. All of it **runs on Atlassian**, and no data ever leaves your site.
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+### 🎯 Blast Radius Radar
+An interactive force-directed graph centred on the ECO:
+- 🔴 **red** = affected SOPs, work instructions, BOMs and specs
+- 🟡 **yellow** = open supplier POs and JSM requests
+- 🔵 **blue** = required approvers
+- 🟣 **purple** = *conflicting ECOs on the same part*
+
+Click any node to open the Confluence page or Jira issue.
+
+</td>
+<td width="50%" valign="top">
+
+<img src="docs/assets/radar-live.gif" alt="Live blast radius radar" width="100%"/>
+
+</td>
+</tr>
+</table>
+
+| | Feature | What makes it real, not a demo |
+|---|---|---|
+| 🧪 | **What-If Simulator** | Sandbox a change *before* writing an ECO. Returns a risk score (0–100), an estimated delay in days with the critical path, Class I/II and the departments involved. Nothing is created and nobody is notified. One click converts it into an official ECO. |
+| 📐 | **Change classification** | Real configuration-management semantics: **form / fit / function**, interchangeability, Class I/II, and requalification triggers (**FAI** per AS9102, **PPAP** per IATF 16949, design validation for ISO 13485/QMSR). |
+| 📊 | **Explainable risk** | No black box. Every point is a named factor with its reason: *"Not interchangeable +15"*, *"PO-44817 open for 5,000 pcs +8"*, *"ENG-50 changes the same part +8"*. |
+| 👥 | **Approver routing** | Picks Quality, Procurement, Safety, Manufacturing, Regulatory and Document Control from the actual impact. Approvers come from your configuration, SOP owners and ticket assignees, balanced by **open workload from Teamwork Graph**. |
+| ⛔ | **Hard production gate** | A Jira **workflow validator** refuses *Ready for Production* or *Done* while any RippleGuard approval is open, and names the people it is waiting on. |
+| ✍️ | **Auto-redline SOPs** | Posts a draft redline on each affected Confluence SOP, showing the exact paragraph or table row with the old spec ~~struck in red~~ and the new spec in green. Idempotent per page version. |
+| 📦 | **Disposition &amp; effectivity** | Advice per stock location (stores, WIP, finished goods, supplier, field): use-as-is, use-up, rework, scrap or return-to-vendor, plus field-retrofit warnings for safety-critical changes. |
+| 🔗 | **Conflicting-change detection** | Flags any other open ECO touching the same part number. This is the costliest miss in real change boards. |
+| 🧾 | **Audit-ready compliance report** | One click publishes a Confluence page with the clause matrix (ISO 9001, ISO 13485, FDA QMSR, AS9100, IATF 16949), approvals and sign-offs, and blast radius. |
+| 🔐 | **Tamper-evident ledger** | Every ECO event is **SHA-256 hash-chained** in Forge storage. Change one past event and verification shows *TAMPER DETECTED at #n*. |
+| 🤖 | **@RippleGuard Rovo agent** | Chat with it, or add the `rippleguard` label to hand it the ticket: it analyses the ECO, creates approval sub-tasks, posts redlines and comments a summary. |
+| 🔌 | **MCP server** | `check-change-impact`, `list-active-eco-holds`, `get-eco-gate-status` and `simulate-part-change` are exposed through `rovo:mcp`. An ERP, purchasing bot or Rovo Studio agent can ask *"is BC-X200 on hold?"* before it buys obsolete parts. |
+| 🚀 | **1-click sample data** | Seeds a realistic EV-scooter battery-pack scenario (4 SOPs/specs plus a BOM, supplier PO, conflicting ECO and main ECO) into *your* project and space. One-click reset. |
+
+## 👀 See it
+
+<table>
+<tr>
+<td width="50%"><img src="docs/assets/screens/page-simulator.png" alt="What-If simulator"/><p align="center"><b>What-If Simulator:</b> risk, delay, class and departments before an ECO exists</p></td>
+<td width="50%"><img src="docs/assets/screens/page-portfolio.png" alt="Change portfolio"/><p align="center"><b>Portfolio:</b> every ECO in flight, its gate, and the parts on hold</p></td>
+</tr>
+<tr>
+<td><img src="docs/assets/screens/panel-risk.png" alt="Explainable risk"/><p align="center"><b>Explainable risk:</b> every point has a reason; Class I/II, FAI and PPAP</p></td>
+<td><img src="docs/assets/screens/panel-approvals.png" alt="Approvals and gate"/><p align="center"><b>Approvals &amp; gate:</b> who must sign, and exactly why release is blocked</p></td>
+</tr>
+<tr>
+<td><img src="docs/assets/screens/panel-disposition.png" alt="Disposition"/><p align="center"><b>Disposition &amp; effectivity</b> per stock location</p></td>
+<td><img src="docs/assets/screens/panel-compliance.png" alt="Compliance and ledger"/><p align="center"><b>Compliance matrix</b> and a hash-chained, verifiable ledger</p></td>
+</tr>
+<tr>
+<td><img src="docs/assets/screens/page-sample.png" alt="Sample data"/><p align="center"><b>Onboarding:</b> 1-click sample scenario and live diagnostics</p></td>
+<td><img src="docs/assets/screens/panel-radar-dark.png" alt="Dark mode"/><p align="center"><b>Dark mode</b> through Atlassian design tokens</p></td>
+</tr>
+</table>
+
+<sub>The screenshots come from the UI's built-in preview mode, which renders the same sample scenario the 1-click seeder creates on a real site.</sub>
+
+## 🔄 How an ECO flows
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Eng as Engineer
+    participant Sim as What-If Simulator
+    participant ECO as Jira ECO
+    participant RG as RippleGuard engine
+    participant G as Teamwork Graph · Confluence · Jira · JSM
+    participant Gate as Workflow validator
+    Eng->>Sim: BC-X200 → BC-Y350 (fit + function)
+    Sim->>RG: simulate (read-only)
+    RG->>G: where-used (CQL / JQL / graph), as the user
+    RG-->>Eng: Risk 84 · 20 days · Class I · 5 departments
+    Eng->>ECO: Convert to official ECO
+    Eng->>ECO: add label "rippleguard" (assign to @RippleGuard)
+    ECO->>RG: trigger → queue → pipeline
+    RG->>G: approval sub-tasks · SOP redlines · summary comment
+    Eng->>Gate: transition to "Ready for Production"
+    Gate-->>Eng: ⛔ Blocked: Quality (Priya), Safety (Dana) pending
+    Note over ECO,Gate: approvers complete their sub-tasks
+    Eng->>Gate: transition again
+    Gate-->>Eng: ✅ Released, logged to the hash-chained ledger
+    Eng->>RG: Publish audit report → Confluence
+```
+
+## 🏗️ Architecture
+
+<img src="docs/assets/architecture.svg" alt="RippleGuard architecture" width="100%"/>
+
+| Forge module | Key | Purpose |
+|---|---|---|
+| `jira:issuePanel` (Custom UI) | `rippleguard-issue-panel` | Impact Radar, risk, approvals and gate, disposition, compliance and audit, ECO profile |
+| `jira:globalPage` (Custom UI) | `rippleguard-global-page` | Portfolio, What-If simulator, part-hold lookup, ledger, settings, sample data and diagnostics |
+| `jira:workflowValidator` | `rippleguard-production-gate` | Hard production gate (company- and team-managed projects) |
+| `rovo:agent` | `rippleguard-agent` | @RippleGuard, the ECO impact analyst with 8 actions |
+| `rovo:skill` | `eco-impact-triage` | Reusable triage playbook that other agents can adopt |
+| `rovo:mcp` | `rippleguard-mcp` | 4 read-only tools for ERP, Rovo Studio and MCP clients |
+| `action` ×8 | `check-change-impact`, … | Shared by the agent, the skill and MCP |
+| `trigger` + `consumer` | `rippleguard-issue-trigger` | Autopilot when the `rippleguard` label is added (900 s async pipeline) |
+| `llm` | `rippleguard-llm` | Forge LLM (Claude) narrative summaries, with a deterministic fallback |
+
+### Design principles
+- **Zero egress.** There are no `permissions.external`, no remotes and no third-party APIs. AI runs on **Forge LLM** only, and every AI step has a deterministic fallback.
+- **Permission-aware.**
+  - The UI, agent and MCP call products with `api.asUser()`, so users only see what they can already open.
+  - Background paths can't impersonate the user (the autopilot consumer, and the validator, which only reads sub-task status). They run as the app and **filter every result through Jira `permissions/check` and Confluence `permission/check`** for the initiating user.
+- **Deterministic core, explainable AI.** Classification, risk, routing, delay, disposition and clause mapping are pure, unit-tested functions in [`src/domain`](src/domain). The LLM only writes prose.
+- **Works on any site.** ECOs are detected by label, issue type or summary prefix. Part numbers use a configurable regex with a live tester. Issue types, sub-task types, spaces and service desks are discovered at runtime.
+- **Degrades instead of failing.** If Confluence isn't installed, Teamwork Graph returns nothing, or the LLM is off, the result is a warning, never a broken screen.
+
+## 🚀 Quick start
+
+**Prerequisites:**
+- Node.js **22.23+**
+- [Forge CLI](https://developer.atlassian.com/platform/forge/getting-started/) (`npm i -g @forge/cli`)
+- An Atlassian Cloud site with Jira and Confluence. JSM is optional.
+
+```bash
+git clone https://github.com/ash41106/RippleGuard.git && cd RippleGuard
+npm install
+npm run ui:install && npm run build          # builds both Custom UI bundles
+
+forge login
+forge register                               # writes your app id into manifest.yml
+forge deploy -e development
+forge install -e development --site <your-site>.atlassian.net --product jira
+forge install -e development --site <your-site>.atlassian.net --product confluence
+
+# production
+forge deploy -e production
+forge install -e production --site <your-site>.atlassian.net --product jira
+```
+
+> Teamwork Graph scopes need an **org admin** to approve the install. Forge LLM usage is billed to the app developer; you can switch AI narratives off in **Settings**.
+
+**Add the production gate:**
+1. In Jira, go to **Project settings → Workflows → (new editor)**.
+2. Select the *Ready for Production* or *Done* transition.
+3. Add a rule: **Validate details → RippleGuard production gate**.
+
+## 🧭 Try it in 60 seconds
+1. Open **Apps → RippleGuard → Sample Data**. Choose a Jira project and a Confluence space (and a JSM desk, optionally), then click **Load sample data**.
+2. Open the created ECO (*"Replace battery connector BC-X200 with BC-Y350 on ES-300 pack"*). In the **RippleGuard Impact Radar** panel, click **Run impact analysis**.
+3. Try to move the ECO to *Done*. **The gate blocks it** and lists the pending approvers.
+4. Click **Create approvals**, then **Post SOP redlines**. Open *SOP-ASM-014* in Confluence to see the redline.
+5. Ask Rovo: *"@RippleGuard what breaks if we replace BC-X200?"*
+6. Complete the approval sub-tasks. The gate now passes. Click **Publish audit report** and check that the ledger shows **Chain intact ✓**.
+7. Open **What-If Simulator** and try your own change.
+
+## 🤖 Rovo agent & MCP
+
+**In Rovo chat:**
+- *"Analyze the blast radius of this ECO"*
+- *"Is ENG-42 ready for production?"*
+- *"Create the required approvals"*
+
+**Autopilot:** add the label `rippleguard` to an ECO. RippleGuard then analyses it, creates approvals, redlines the SOPs and comments a summary. Admins can also turn on the agent's *Work item* surface where Rovo supports it.
+
+**MCP tools.** Enable them under Admin → Apps → Connected apps → RippleGuard → Tools, then connect at `https://mcp.atlassian.com/forge/<app-id>`.
+
+| Tool | Input | Returns |
+|---|---|---|
+| `check-change-impact` | `partNumber` | `onHold`, controlling ECOs, risk, replacement part, recommendation |
+| `list-active-eco-holds` | `limit?` | every part on an active ECO hold |
+| `get-eco-gate-status` | `issueKey` | `ready` / `blocked`, pending approvals, reasons |
+| `simulate-part-change` | `currentPart`, `proposedPart?`, `description?` | risk, delay, class, impacted SOPs, tickets, departments |
+
+## 🧪 Quality
+
+```bash
+npm test          # 57 unit tests for the domain engine (node:test)
+npm run smoke     # end-to-end smoke of every service against a mocked Forge runtime
+npm run build     # both Custom UI bundles
+```
+
+The manifest is validated with Atlassian's own `@forge/manifest` validator. Every scope has been checked against the Forge scope registry.
+
+## 📁 Project structure
+
+```
+manifest.yml                 Forge modules, scopes, resources
+src/domain/                  pure engine: extraction, classification, risk, routing, delay,
+                             disposition, compliance, redlines, ledger, graph, report
+src/services/                Jira · Confluence · JSM · Teamwork Graph · KVS · Forge LLM, orchestrator
+src/handlers/                Custom UI resolvers · Rovo actions/MCP · validator · autopilot
+static/ui/                   React 18 + Vite: issue panel and global page
+skills/eco-impact-triage/    Rovo skill (SKILL.md)
+resources/agent/prompt.md    Rovo agent system prompt
+test/                        unit + end-to-end domain tests
+docs/                        architecture contract, research, demo script, assets
+PROGRESS.md                  progress log and handover notes
+```
+
+## 🏆 Codegeist 2026
+
+| | |
+|---|---|
+| **Category** | Apps for Specialized Industries: Manufacturing &amp; Hardware Engineering |
+| **Bonus: Rovo agents** | `rovo:agent` + reusable `rovo:skill` + 8 `action`s that other agents can invoke |
+| **Bonus: Atlassian MCP** | `rovo:mcp` server with 4 tools |
+| **Bonus: Teamwork Graph** | `requestTeamworkGraph`: linked-page ripples (depth-2 impact) and approver workload |
+| **Runs on Atlassian** | Zero egress: Forge functions, KVS and Forge LLM only |
+
+## 🗺️ Roadmap
+- Confluence BOM-table parsing into a reverse where-used index stored in Forge SQL
+- Jira Assets integration for live inventory quantities
+- CCB meeting packet generation (agenda of pending ECOs with recommended decisions)
+- `graph:connector` to publish part and ECO relationships into Teamwork Graph
+- Marketplace listing
+
+## 📄 License
+
+[MIT](LICENSE) © 2026 Ashpreet Singh Saini
+
+<div align="center"><sub>Built on Atlassian Forge. <b>See the ripple before it hits the line.</b></sub></div>
