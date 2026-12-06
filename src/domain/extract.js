@@ -124,6 +124,9 @@ function isExcludedToken(token, excluded) {
   const prefix = tokenPrefix(token);
   if (STANDARD_PREFIXES.includes(prefix) || NON_PART_PREFIXES.includes(prefix)) return true;
   if (/^M\d{2}$/.test(token)) return true; // metric thread designations (M10, M12)
+  if (/^\d{4}-\d{2}-\d{2}$/.test(token) || /^\d{2}-\d{2}-\d{4}$/.test(token)) return true; // ISO and day-first dates
+  if (/^(?:TO|SOT|SOD|SOIC|SOP|SSOP|TSSOP|QFN|DFN|LQFP|TQFP|QFP|BGA|DIP|SMA|SMB|SMC)-?\d+[A-Z]?$/.test(token)) return true; // package names
+  if (/^(?:R|C|L|D|Q|U|J|Y|F)\d{1,4}$/.test(token)) return true; // reference designators (R15, C102)
   if (excluded.projects.has(prefix) && /^[A-Z][A-Z0-9_]*-\d+$/.test(token)) return true; // sibling Jira keys
   return false;
 }

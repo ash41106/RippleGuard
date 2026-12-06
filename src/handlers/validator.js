@@ -13,7 +13,7 @@
 import * as jira from '../services/jira.js';
 import { isEco, PROFILE_PROPERTY } from '../services/ecoProfile.js';
 import { evaluateGate, persistGateOutcome } from '../services/approvalsService.js';
-import { getConfig, getAnalysis, getEcoIndex, getGateState, claimDecision, appendLedgerSafe } from '../services/storage.js';
+import { getConfig, getAnalysis, getEcoIndex, getApprovalIndex, getGateState, claimDecision, appendLedgerSafe } from '../services/storage.js';
 import { deadline, withTimeout, log, logError } from '../services/http.js';
 import { isRejection } from '../domain/index.js';
 import { normalizeIssueKey, truncate } from '../services/util.js';
@@ -77,7 +77,10 @@ async function evaluate(args, dl) {
     getEcoIndex(issueKey),
     jira.getIssueProperty('app', issueKey, PROFILE_PROPERTY)
   ]);
-  if (!isEco(issue, config) && !analysis && !ecoIndex && !profile) return { result: true };
+  // The approval label is only a hint, so it can't exempt an ECO: only a task RippleGuard created is exempt.
+  const isApprovalTask = issue?.id ? !!(await getApprovalIndex(String(issue.id)).catch(() => null)) : false;
+  if (isApprovalTask) return { result: true };
+  if (!isEco(issue, { ...config, approvalLabel: '' }) && !analysis && !ecoIndex && !profile) return { result: true };
 
   const gate = await evaluateGate(issueKey, {
     as: 'app',

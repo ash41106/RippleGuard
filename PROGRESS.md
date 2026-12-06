@@ -16,7 +16,7 @@
 | Research: Forge APIs, competitors, domain | ✅ Done | `docs/research/` |
 | `manifest.yml` | ✅ Validated with Atlassian's `@forge/manifest` validator; all 25 scopes checked against the scope registry | `manifest.yml` |
 | Architecture & contracts | ✅ Done | `docs/ARCHITECTURE.md` |
-| Domain engine | ✅ Done; 86 unit + integration tests passing | `src/domain`, `test/` |
+| Domain engine | ✅ Done; 88 unit + integration tests passing | `src/domain`, `test/` |
 | Integration layer | ✅ Done; `npm run smoke` passes against a mocked Forge runtime | `src/services`, `src/handlers` |
 | Custom UI: issue panel + global page | ✅ Done; builds cleanly, light/dark, narrow widths | `static/ui` |
 | Backend correctness review | ✅ Done, 6 runtime bugs fixed (see log) | — |
@@ -109,6 +109,12 @@
   - `issueSummary` added to `panel.getState`.
   - Seed-result counts rendered correctly (the backend returns arrays).
   - The part regex now accepts letter-suffixed part numbers (`TRM-08A`), with a regression test.
+
+### 2026-12-06, Step 7: fourth strict-tester round (69/100) remediation
+- Gate: the approval label can no longer exempt an ECO (only a task RippleGuard created is exempt).
+- Redaction: hidden-order unit totals and workload counts are scrubbed.
+- Extraction: dates, package names and reference designators ignored; AN/NAS/MS fasteners, 1-480424-0 connectors and suffixed ICs (74HC595PW) recognised.
+- Ledger: a chain with no anchor at all is reported as unanchored. README: untracked-ECO limitation. 88 tests.
 
 ### 2026-12-06, Step 6: third strict-tester round (74/100) remediation
 - Extraction: digit-leading parts (1N4148, 74HC595), context-labelled numeric P/N, flight/life-critical, negation for every safety signal.

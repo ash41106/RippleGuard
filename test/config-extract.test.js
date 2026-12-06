@@ -264,3 +264,12 @@ test('extraction handles digit-leading parts, labelled P/N numbers and negated s
   assert.ok(detectSafetySignals('Must not exceed 60V').includes('high voltage'));
   assert.deepEqual(extractParts('Ordered 5000 pieces on 20261206 for 12345 units'), []);
 });
+
+test('dates, package names and reference designators are not parts; aerospace and connector formats are', async () => {
+  const { extractParts, parseChangeIntent } = await import('../src/domain/index.js');
+  assert.deepEqual(extractParts('Effective 2027-01-01, package TO-220 or SOT-23, resistor R15 and C102'), []);
+  assert.ok(extractParts('Replace AN3-5A bolt with NAS6604-5').includes('AN3-5A'));
+  assert.ok(extractParts('Connector 1-480424-0 to 2-480424-0').includes('1-480424-0'));
+  const i = parseChangeIntent('Swap P/N 74HC595 for 74HC595PW');
+  assert.equal(i.proposedPart, '74HC595PW');
+});

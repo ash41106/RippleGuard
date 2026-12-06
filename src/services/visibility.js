@@ -98,6 +98,13 @@ export async function redactAnalysisForViewer(analysis, { as = 'user' } = {}) {
   };
   patterns.push(/(a restricted item)\s*\((?:qty|quantity)[^)]*\)/gi);
   for (const k of ['risk', 'departments', 'classification', 'delay', 'disposition', 'compliance', 'warnings', 'evidence', 'summary', 'notes', 'checks', 'recommendations']) copy[k] = scrub(copy[k], patterns);
+  // Aggregates over hidden orders (totals, workloads) would leak what the titles don't.
+  if (hiddenTickets.length || hiddenConflicts.length) {
+    const QTY = ';?[ ]*(?:and[ ]+)?[0-9][0-9,.]*[ ]*(?:units?|pcs|pieces)(?:[ ]+(?:at[ ]+risk|in[ ]+open[ ]+orders?))?';
+    const drop = (v) => (typeof v === 'string' ? v.replace(new RegExp(QTY, 'gi'), '') : Array.isArray(v) ? v.map(drop) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, drop(x)])) : v);
+    for (const k of ['risk', 'delay', 'disposition', 'compliance', 'warnings', 'evidence']) copy[k] = drop(copy[k]);
+    for (const person of copy.impacts.people) delete person.openWorkload;
+  }
   copy.restricted = restricted;
   try {
     copy.graph = buildGraph(copy);

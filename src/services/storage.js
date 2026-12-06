@@ -389,7 +389,8 @@ export async function getLedgerWithVerification(ecoKey, { anchor: withAnchor = t
   } else {
     anchorCheck = checkAnchor(events, anchor);
   }
-  if (anchor === undefined || (jiraAnchor === undefined && anchors.length === 0)) anchorCheck = { ok: null, reason: 'The Jira anchor could not be read; only the hash chain was verified.' };
+  if (!kvAnchor && (anchor === undefined || (jiraAnchor === undefined && anchors.length === 0))) anchorCheck = { ok: null, reason: 'No ledger anchor could be read; only the hash chain was verified.' };
+  else if (!anchors.length && events.length) anchorCheck = { ok: null, reason: 'The ledger has no anchor, so deleted trailing events cannot be detected; only the hash chain was verified.' };
   verification = {
     ...verification,
     anchor: anchor || null,

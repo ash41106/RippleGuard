@@ -272,6 +272,8 @@ test('the issue panel hides what the viewer cannot see and reports the hidden co
   const text = JSON.stringify(analysis);
   assert.ok(!text.includes('SOP-ASM-014'), 'hidden page title must not leak');
   assert.ok(!text.includes('PO-44817'), 'hidden ticket summary must not leak');
+  assert.ok(!/units at risk/.test(text), 'aggregate quantity of hidden orders must not leak');
+  assert.ok(!text.includes('openWorkload'), 'workload counts must not leak');
 });
 
 test('the read-only gate action writes nothing', async () => {
@@ -402,4 +404,11 @@ test('config cannot switch the gate off, and a release-like Done status is still
   assert.throws(() => validateConfigInput({ approvalPolicy: { rejectionPattern: '(a|aa)+$' } }, {}), /nested quantifiers/);
   assert.equal(isGatedTarget({ name: 'Released - Not Approved Variants', category: 'done' }, { gatedStatuses: [], gateDoneCategory: true }), true);
   assert.equal(isGatedTarget({ name: 'Rejected', category: 'done' }, { gatedStatuses: [], gateDoneCategory: true }), false);
+});
+
+test('the approval label on an ECO cannot exempt it from the gate; hidden order quantities are scrubbed', async () => {
+  const site = await setup();
+  site.issue('ENG-1').fields.labels = ['rippleguard-approval'];
+  const g = await toRelease();
+  assert.equal(g.result, false);
 });

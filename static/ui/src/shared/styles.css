@@ -633,3 +633,4 @@ mark.rg-hl { background: var(--rg-warning-bg); color: var(--rg-text); border-bot
   .rg-tab { flex: 0 0 auto; scroll-snap-align: start; }
   .rg-header-title, .rg-sum { min-width: 0; overflow-wrap: anywhere; }
 }
+.rg-kv > * { min-width: 0; overflow-wrap: anywhere; }
