@@ -9,7 +9,7 @@ import { arr, obj, str, uniq } from './util.js';
 /** Prefixes of standards references (ISO 9001, IEC-62133, UL2271, AS9100, IATF16949, EN 50604, IPC-A-610 ...). */
 export const STANDARD_PREFIXES = Object.freeze([
   'ISO', 'IEC', 'UL', 'AS', 'IATF', 'EN', 'IPC', 'ASTM', 'ANSI', 'DIN', 'JIS', 'SAE', 'MIL', 'NFPA', 'EIA', 'IEEE',
-  'CFR', 'UN', 'BS', 'GB', 'CISPR', 'AEC', 'JEDEC', 'ASME', 'NEMA',
+  'CFR', 'UN', 'BS', 'GB', 'CISPR', 'AEC', 'JEDEC', 'ASME', 'NEMA', 'JESD',
 ]);
 
 /**
@@ -122,6 +122,8 @@ function isExcludedToken(token, excluded) {
   if (!token) return true;
   if (excluded.keys.has(token)) return true;
   const prefix = tokenPrefix(token);
+  if (prefix === 'SN' && /^SN\d{2}[A-Z]/.test(token)) return false; // TI parts (SN74LVC1G08), not serial numbers
+  if (/^H\d{3,4}$/.test(token)) return true; // heat-treat condition (H1025)
   if (STANDARD_PREFIXES.includes(prefix) || NON_PART_PREFIXES.includes(prefix)) return true;
   if (/^M\d{2}$/.test(token)) return true; // metric thread designations (M10, M12)
   if (/^\d{4}-\d{2}-\d{2}$/.test(token) || /^\d{2}-\d{2}-\d{4}$/.test(token)) return true; // ISO and day-first dates
@@ -141,8 +143,15 @@ function isExcludedToken(token, excluded) {
  * @param {string[]} [excludeKeys] keys to ignore (e.g. the ECO's own key); "PROJECT:ENG" excludes every ENG-<n>
  * @returns {string[]}
  */
+/** Remove lot/serial numbers and "ASTM A276"-style standard references, which are not parts. */
+function stripNonPartText(text) {
+  return text
+    .replace(/\b(?:lot|batch|serial(?:\s*(?:no\.?|number))?|s\/n)\s*[:#]?\s*[A-Z0-9][A-Z0-9-]*/gi, ' ')
+    .replace(/\b(?:ASTM|ASME|SAE|DIN|ANSI|JIS|JESD|UL|IEC|ISO|EN)\s+[A-Z]?\d[A-Za-z0-9./-]*/g, ' ');
+}
+
 export function extractParts(text, pattern, excludeKeys = []) {
-  const t = str(text);
+  const t = stripNonPartText(str(text));
   if (!t) return [];
   const re = new RegExp(patternSource(pattern), 'g');
   const excluded = buildExcludedSet(excludeKeys);
@@ -217,7 +226,7 @@ const LABEL_TAIL = '\\s*(?:part(?:\\s*(?:no\\.?|number|#))?|p\\/n|pn|component|i
  * @returns {{currentPart: string|null, proposedPart: string|null, verb: string|null}}
  */
 export function parseChangeIntent(text, pattern, excludeKeys = []) {
-  const t = str(text);
+  const t = stripNonPartText(str(text));
   const none = { currentPart: null, proposedPart: null, verb: null };
   if (!t.trim()) return none;
   const P = patternSource(pattern);

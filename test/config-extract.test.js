@@ -273,3 +273,15 @@ test('dates, package names and reference designators are not parts; aerospace an
   const i = parseChangeIntent('Swap P/N 74HC595 for 74HC595PW');
   assert.equal(i.proposedPart, '74HC595PW');
 });
+
+test('realistic medical, aerospace and TI formats parse; lots, ASTM grades and JESD are not parts', async () => {
+  const { extractParts, parseChangeIntent } = await import('../src/domain/index.js');
+  const a = parseChangeIntent('Replace P/N 12345-6789 with 12345-6790');
+  assert.deepEqual([a.currentPart, a.proposedPart], ['12345-6789', '12345-6790']);
+  const b = parseChangeIntent('Stent REF 12345-001 to 12345-002 lot L2024-55');
+  assert.deepEqual([b.currentPart, b.proposedPart], ['12345-001', '12345-002']);
+  assert.ok(extractParts('Boeing 65B12345-1 bracket').includes('65B12345-1'));
+  assert.ok(extractParts('Obsolete SN74LVC1G08DBVR; add SN74LVC1G08DCKR').includes('SN74LVC1G08DBVR'));
+  assert.ok(extractParts('fuse 0451005.MRL').includes('0451005.MRL'));
+  assert.deepEqual(extractParts('Per JESD22-A113 and ASTM A276, rod H1025'), []);
+});

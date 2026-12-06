@@ -6,7 +6,7 @@ import ResolverModule from '@forge/resolver';
 
 // Works with both the Forge bundler (default = class) and plain Node ESM/CJS interop (default = module.exports).
 const Resolver = ResolverModule.default || ResolverModule;
-import { adf, changeRevision, DEFAULT_CONFIG } from '../domain/index.js';
+import { adf, changeRevision, DEFAULT_CONFIG, riskyRegex } from '../domain/index.js';
 import { AppError, ErrorCodes, deadline, mapLimitSettled, toErrorInfo, withTimeout, log, logError } from '../services/http.js';
 import * as jira from '../services/jira.js';
 import * as confluence from '../services/confluence.js';
@@ -403,10 +403,6 @@ define('page.getConfig', async () => {
   return { config, isAdmin };
 });
 
-/** Heuristic ReDoS guard: too long, or a quantified group that itself contains a quantifier or an alternation. */
-function riskyRegex(src) {
-  return src.length > 600 || /\((?:[^()\\]|\\.)*(?:[+*{]|\|)(?:[^()\\]|\\.)*\)\s*[+*{]/.test(src);
-}
 
 /** Reject settings that would silently break extraction or sign-off. `previous` is the stored config, to judge the merged result. */
 export function validateConfigInput(input, previous = {}) {

@@ -16,7 +16,7 @@
 | Research: Forge APIs, competitors, domain | ✅ Done | `docs/research/` |
 | `manifest.yml` | ✅ Validated with Atlassian's `@forge/manifest` validator; all 25 scopes checked against the scope registry | `manifest.yml` |
 | Architecture & contracts | ✅ Done | `docs/ARCHITECTURE.md` |
-| Domain engine | ✅ Done; 88 unit + integration tests passing | `src/domain`, `test/` |
+| Domain engine | ✅ Done; 89 unit + integration tests passing | `src/domain`, `test/` |
 | Integration layer | ✅ Done; `npm run smoke` passes against a mocked Forge runtime | `src/services`, `src/handlers` |
 | Custom UI: issue panel + global page | ✅ Done; builds cleanly, light/dark, narrow widths | `static/ui` |
 | Backend correctness review | ✅ Done, 6 runtime bugs fixed (see log) | — |
@@ -109,6 +109,10 @@
   - `issueSummary` added to `panel.getState`.
   - Seed-result counts rendered correctly (the backend returns arrays).
   - The part regex now accepts letter-suffixed part numbers (`TRM-08A`), with a regression test.
+
+### 2026-12-06, Step 8: fifth strict-tester round (70/100) remediation
+- Extraction: two-segment P/N and REF numbers, Boeing 65B12345-1, TI SN74... parts, Littelfuse 0451005.MRL; lot/serial numbers, ASTM/JESD references and heat-treat codes are not parts.
+- ReDoS guard now also applied in mergeConfig (stored configs). README documents what revision binding covers. 89 tests.
 
 ### 2026-12-06, Step 7: fourth strict-tester round (69/100) remediation
 - Gate: the approval label can no longer exempt an ECO (only a task RippleGuard created is exempt).

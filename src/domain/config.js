@@ -35,7 +35,7 @@ function deepFreeze(o) {
 
 /** Default configuration, exactly as specified in the architecture contract. Deep-frozen: use mergeConfig() to get a mutable copy. */
 export const DEFAULT_CONFIG = deepFreeze({
-  partNumberPattern: '\\b(?:(?=[A-Z0-9./-]*?\\d\\d)[A-Z]{1,6}(?=\\d|[-.][A-Z0-9])[A-Z0-9]{0,24}(?:[-.][A-Z0-9]{1,12}){0,6}(?:/[A-Z0-9]{1,10})?|\\d{2,8}(?:-\\d{1,8}){2,5}|\\d{3,8}-\\d?[A-Z]{1,3}\\d?|\\d{1,2}[A-Z]{1,3}\\d{2,6}[A-Z]{0,3}|(?:AN|NAS|MS)\\d{1,5}(?:-\\d{1,3}[A-Z]?){1,2}|\\d-\\d{5,7}-\\d{1,2}|(?<=\\b(?:P\\/N|PN|[Pp]art(?:\\s*(?:no\\.?|number|#))?|[Ii]tem)\\s*[:#]?\\s*)\\d{5,9}|(?<=\\b(?:replaced\\s+by|replaces?|replace[sd]?\\s+with|supersedes|superseded\\s+by|with|to|->|\\u2192)\\s+)\\d{6,9})(?![A-Za-z0-9_]|[-.][A-Z0-9])',
+  partNumberPattern: '\\b(?:(?=[A-Z0-9./-]*?\\d\\d)[A-Z]{1,6}(?=\\d|[-.][A-Z0-9])[A-Z0-9]{0,24}(?:[-.][A-Z0-9]{1,12}){0,6}(?:/[A-Z0-9]{1,10})?|\\d{2,8}(?:-\\d{1,8}){2,5}|\\d{3,8}-\\d?[A-Z]{1,3}\\d?|\\d{1,2}[A-Z]{1,3}\\d{2,6}[A-Z]{0,3}(?:-\\d{1,3})?|\\d{7}\\.[A-Z]{2,4}|(?:AN|NAS|MS)\\d{1,5}(?:-\\d{1,3}[A-Z]?){1,2}|\\d-\\d{5,7}-\\d{1,2}|(?<=\\b(?:P\\/N|PN|[Pp]art(?:\\s*(?:no\\.?|number|#))?|[Ii]tem|REF|Cat(?:alog(?:ue)?)?\\.?(?:\\s*(?:no\\.?|number|#))?)\\s*[:#]?\\s*)\\d{4,9}(?:-\\d{1,6})?|(?<=\\b(?:replaced\\s+by|replaces?|replace[sd]?\\s+with|supersedes|superseded\\s+by|with|to|->|\\u2192)\\s+)(?:\\d{5}-\\d{1,6}|\\d{6,9}(?:-\\d{1,6})?))(?![A-Za-z0-9_]|[-.][A-Z0-9])',
   ecoDetection: {
     labels: ['eco', 'rippleguard'],
     issueTypeNames: ['ECO', 'Engineering Change', 'Change Order', 'ECR'],
@@ -120,12 +120,18 @@ function normaliseApprovers(list) {
  * @param {Partial<typeof DEFAULT_CONFIG>|null|undefined} partial
  * @returns {typeof DEFAULT_CONFIG} a fresh, mutable config object
  */
+/** Heuristic ReDoS guard: too long, or a quantified group that itself contains a quantifier or an alternation. */
+export function riskyRegex(src) {
+  return src.length > 600 || /\((?:[^()\\]|\\.)*(?:[+*{]|\|)(?:[^()\\]|\\.)*\)\s*[+*{]/.test(src);
+}
+
 export function mergeConfig(partial) {
   const cfg = deepMerge(DEFAULT_CONFIG, isPlainObject(partial) ? partial : {});
   // part number regex must compile
   try {
     if (!str(cfg.partNumberPattern).trim()) throw new Error('empty');
     new RegExp(cfg.partNumberPattern, 'g');
+    if (cfg.partNumberPattern !== DEFAULT_CONFIG.partNumberPattern && riskyRegex(cfg.partNumberPattern)) throw new Error('risky');
   } catch {
     cfg.partNumberPattern = DEFAULT_CONFIG.partNumberPattern;
   }
@@ -150,6 +156,7 @@ export function mergeConfig(partial) {
   try {
     if (!str(cfg.approvalPolicy.rejectionPattern).trim()) throw new Error('empty');
     new RegExp(cfg.approvalPolicy.rejectionPattern, 'i');
+    if (cfg.approvalPolicy.rejectionPattern !== DEFAULT_REJECTION_PATTERN && riskyRegex(cfg.approvalPolicy.rejectionPattern)) throw new Error('risky');
   } catch {
     cfg.approvalPolicy.rejectionPattern = DEFAULT_REJECTION_PATTERN;
   }
