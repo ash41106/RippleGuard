@@ -13,7 +13,7 @@
 import * as jira from '../services/jira.js';
 import { isEco, PROFILE_PROPERTY } from '../services/ecoProfile.js';
 import { evaluateGate, persistGateOutcome } from '../services/approvalsService.js';
-import { getConfig, getAnalysis, getEcoIndex, getGateState, getLedgerHead, appendLedgerSafe } from '../services/storage.js';
+import { getConfig, getAnalysis, getEcoIndex, getGateState, claimDecision, appendLedgerSafe } from '../services/storage.js';
 import { deadline, withTimeout, log, logError } from '../services/http.js';
 import { isRejection } from '../domain/index.js';
 import { normalizeIssueKey, truncate } from '../services/util.js';
@@ -21,6 +21,8 @@ import { normalizeIssueKey, truncate } from '../services/util.js';
 const BUDGET_MS = 7000;
 const RECORD_FLOOR_MS = 1500;
 const DEDUPE_MS = 60_000;
+/** During an outage a remembered "ready" is only trusted this long. */
+const READY_MEMORY_MS = 10 * 60_000;
 const MAX_MESSAGE = 1000;
 
 async function targetStatus(statusId) {
@@ -46,8 +48,8 @@ export function isGatedTarget(status, config) {
 /** Write GATE_* events, skipping an identical event type written in the last 60s. */
 async function recordGate(ecoKey, type, actorAccountId, summary, data) {
   try {
-    const head = await getLedgerHead(ecoKey);
-    if (head && head.type === type && Date.now() - Date.parse(head.ts) < DEDUPE_MS) return;
+    // Atomic: one event of a type per ECO per minute, even when validators run concurrently.
+    if (!(await claimDecision(ecoKey, `gate|${type}|${Math.floor(Date.now() / DEDUPE_MS)}`))) return;
     await appendLedgerSafe(ecoKey, { type, actorAccountId, summary, data });
   } catch (err) {
     logError('gate.ledger', err, { ecoKey });
@@ -117,7 +119,8 @@ async function failurePolicy(issueKey, err) {
   const [analysis, ecoIndex, state] = await Promise.all([getAnalysis(issueKey), getEcoIndex(issueKey), getGateState(issueKey)]);
   if (!analysis && !ecoIndex) return { result: true };
   const revisionId = analysis?.revision?.id || ecoIndex?.revisionId || null;
-  if (state?.state === 'ready' && revisionId && state.revisionId === revisionId) return { result: true };
+  const fresh = !!state?.at && Date.now() - Date.parse(state.at) < READY_MEMORY_MS;
+  if (state?.state === 'ready' && fresh && revisionId && state.revisionId === revisionId) return { result: true };
   const known = state?.reasons?.length ? ` Last known: ${state.reasons.join(' ')}` : '';
   return {
     result: false,

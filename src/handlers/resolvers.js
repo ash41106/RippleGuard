@@ -409,7 +409,9 @@ export function validateConfigInput(input) {
   if (!input || typeof input !== 'object') throw invalid('config is required');
   if (input.partNumberPattern !== undefined) {
     try {
-      new RegExp(String(input.partNumberPattern));
+      const src = String(input.partNumberPattern);
+      new RegExp(src);
+      if (src.length > 600 || /\((?:[^()\\]|\\.)*[+*{](?:[^()\\]|\\.)*\)\s*[+*{]/.test(src)) throw new Error('it is too complex or has nested quantifiers that can hang matching');
     } catch (e) {
       throw invalid(`Part number pattern is not a valid regular expression: ${e.message}`);
     }
@@ -434,6 +436,7 @@ export function validateConfigInput(input) {
     } catch (e) {
       throw invalid(`The rejection pattern is not a valid regular expression: ${e.message}`);
     }
+    if (!['Rejected', 'Declined'].every((s) => re.test(s))) throw invalid('The rejection pattern must match at least "Rejected" and "Declined", otherwise refusals would count as approvals.');
     if (['Done', 'Approved', 'Closed'].some((s) => re.test(s))) throw invalid('The rejection pattern matches normal completion statuses (Done, Approved, Closed), so no approval could ever pass.');
   }
 }

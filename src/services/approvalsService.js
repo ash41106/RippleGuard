@@ -228,6 +228,7 @@ export async function evaluateGate(issueKey, opts = {}) {
   }
 
   const authorIds = authorIdsOf(issue);
+  const signedByOpen = new Set();
   for (const a of approvals) {
     if (!a.genuine) {
       a.current = false;
@@ -242,7 +243,19 @@ export async function evaluateGate(issueKey, opts = {}) {
     const sig = signers.get(a.id);
     // The last status change must be the one into the status the task is in now; otherwise the sign-off is unverifiable.
     const signer = sig && (!sig.to || !a.statusId || String(sig.to) === a.statusId) ? sig : null;
-    const res = assessApproval(a, { revisionId: current.id, authorIds, departmentApproverIds: approverIdsOf(config, a.department), policy, signer });
+    // The assignee that counts is the one recorded at creation: re-assigning a task to yourself must not make you its approver.
+    const rec = loaded.index.get(a.id);
+    const created = rec && 'assignee' in rec ? { ...a, assignee: rec.assignee ? { accountId: rec.assignee, displayName: a.assignee?.accountId === rec.assignee ? a.assignee.displayName : null } : null } : a;
+    const deptApprovers = approverIdsOf(config, a.department);
+    const res = assessApproval(created, { revisionId: current.id, authorIds, departmentApproverIds: deptApprovers, policy, signer });
+    // With nobody designated for the department, one person may not sign off several departments.
+    if (res.state === 'approved' && policy.assigneeMustSign && !created.assignee?.accountId && !deptApprovers.length) {
+      if (signedByOpen.has(signer.accountId)) {
+        res.state = 'invalid';
+        res.reason = `${a.departmentLabel} approval was signed by ${signer.displayName || signer.accountId}, who already signed another department; with no approver designated, each department needs a different person. Configure approvers in the RippleGuard settings.`;
+      }
+      signedByOpen.add(signer.accountId);
+    }
     a.state = res.state;
     a.stateReason = res.reason;
     a.current = res.state !== 'stale';
@@ -539,6 +552,7 @@ export async function createApprovals({ issueKey, accountId = null, as = 'user' 
           revisionNumber: number,
           createdAt: new Date().toISOString(),
           createdBy: accountId,
+          assignee: approver && !res.dropped?.includes('assignee') ? approver.accountId : null,
           superseded: false
         };
         try {
@@ -605,7 +619,7 @@ export async function createApprovals({ issueKey, accountId = null, as = 'user' 
     }
 
     const loadedAfter = { approvals: [...loaded.approvals, ...created], index: new Map(loaded.index) };
-    for (const a of created) loadedAfter.index.set(a.id, { ecoKey, department: a.department, revision: revision.id, superseded: false });
+    for (const a of created) loadedAfter.index.set(a.id, { ecoKey, department: a.department, revision: revision.id, superseded: false, assignee: a.assignee?.accountId || null });
     const gate = await evaluateGate(ecoKey, { as, config, analysis, issue, actorAccountId: accountId, loaded: loadedAfter });
     log('approvals.done', { ecoKey, created: created.length, existing: existing.length, superseded: superseded.length });
     const byId = new Map(gate.approvals.map((a) => [a.id, a]));

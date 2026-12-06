@@ -622,3 +622,14 @@ mark.rg-hl { background: var(--rg-warning-bg); color: var(--rg-text); border-bot
 .rg-samples button[aria-pressed="true"] { border-color: var(--rg-brand); color: var(--rg-brand); font-weight: 600; box-shadow: inset 0 -2px 0 var(--rg-brand); }
 .rg-policy { align-items: start; }
 .rg-policy > * { min-width: 0; }
+
+/* Narrow panels (360px and below): nothing may clip, wide content scrolls with a visible cue. */
+@media (max-width: 420px) {
+  .rg-graph-legend { gap: 4px; padding: 6px; }
+  .rg-legend-item { height: 24px; padding: 0 8px; font-size: 11px; max-width: 100%; }
+  .rg-table-wrap { background: linear-gradient(to right, var(--rg-surface) 30%, transparent), linear-gradient(to left, var(--rg-surface) 30%, transparent) 100% 0, linear-gradient(to right, rgba(9,30,66,.15), transparent) 0 0, linear-gradient(to left, rgba(9,30,66,.15), transparent) 100% 0; background-repeat: no-repeat; background-size: 24px 100%, 24px 100%, 10px 100%, 10px 100%; background-attachment: local, local, scroll, scroll; }
+  .rg-table td, .rg-table th { padding: 8px; overflow-wrap: anywhere; }
+  .rg-tabs { scroll-snap-type: x proximity; }
+  .rg-tab { flex: 0 0 auto; scroll-snap-align: start; }
+  .rg-header-title, .rg-sum { min-width: 0; overflow-wrap: anywhere; }
+}

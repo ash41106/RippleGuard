@@ -85,6 +85,7 @@ export async function redactAnalysisForViewer(analysis, { as = 'user' } = {}) {
     conflicts: conflicts.filter((c) => issues.has(c.key)),
     people: (impacts.people || []).filter((p) => !hiddenOwners.has(p.accountId) || (p.roles || []).some((r) => String(r).startsWith('approver:')))
   };
+  patterns.push(/(a restricted item)\s*\((?:qty|quantity)[^)]*\)/gi);
   for (const k of ['risk', 'departments', 'classification', 'delay', 'disposition', 'compliance', 'warnings']) copy[k] = scrub(copy[k], patterns);
   copy.restricted = restricted;
   try {
@@ -94,7 +95,7 @@ export async function redactAnalysisForViewer(analysis, { as = 'user' } = {}) {
     copy.graph = { nodes: [], edges: [] };
   }
   try {
-    copy.narrative = templateNarrative(copy);
+    copy.narrative = `${templateNarrative(copy)} Note: ${restricted.documents + restricted.tickets + restricted.conflicts} related item(s) are restricted for you and are not described here.`;
   } catch {
     copy.narrative = '';
   }

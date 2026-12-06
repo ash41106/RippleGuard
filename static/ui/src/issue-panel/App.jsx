@@ -234,6 +234,7 @@ export default function App() {
             <div className="rg-row" style={{ gap: 8, flexWrap: 'wrap' }}>
               <span className="rg-key">{issueKey}</span>
               <GateBadge state={gateState} />
+              {data?.ledgerSummary && data.ledgerSummary.count > 0 && !data.ledgerSummary.valid ? <Lozenge tone="warning" title={data.ledgerSummary.reason || 'The audit ledger could not be verified'}>ledger unverified</Lozenge> : null}
               {profile?.source === 'inferred' ? <Lozenge tone="info" title="Profile inferred from the summary and description">inferred</Lozenge> : null}
             </div>
             <span className="rg-sum" title={summary}>{summary}</span>

@@ -334,3 +334,54 @@ test('sample data: only admins seed; reset keeps data for anything it could not 
   assert.ok((await ledger(seeded.ecoKey)).length > 0, 'ledger survives a failed delete');
   assert.equal((await getSampleStatus('u-lead')).seeded, true);
 });
+
+test('re-assigning an approval to yourself does not make you its approver', async () => {
+  const site = await setup();
+  const task = taskFor(site, 'quality');
+  signAll(site, 'ENG-1', { only: (t) => t !== task });
+  task.fields.assignee = site.person('u-other');
+  site.transition(task.key, 'Done', 'u-other');
+  const g = await gate();
+  assert.equal(g.state, 'blocked');
+  assert.match(g.reasons.join(' '), /not the assigned approver/);
+});
+
+test('with no approvers configured one person cannot sign off every department', async () => {
+  const site = installFakeSite();
+  await saveConfig({});
+  seedEco(site);
+  await runAnalysis({ issueKey: 'ENG-1', accountId: 'u-eng', mode: 'user' });
+  await createApprovals({ issueKey: 'ENG-1', accountId: 'u-eng', as: 'user' });
+  for (const t of site.approvalsOf('ENG-1')) site.transition(t.key, 'Done', 'u-other');
+  const g = await gate();
+  assert.equal(g.state, 'blocked');
+  assert.match(g.reasons.join(' '), /different person/);
+});
+
+test('config validation rejects hanging regexes and rejection patterns that never reject', async () => {
+  const { validateConfigInput } = await import('../src/handlers/resolvers.js');
+  assert.throws(() => validateConfigInput({ partNumberPattern: '(a+)+$' }), /nested quantifiers/);
+  assert.throws(() => validateConfigInput({ approvalPolicy: { rejectionPattern: 'zzz' } }), /Rejected/);
+  assert.doesNotThrow(() => validateConfigInput({ approvalPolicy: { rejectionPattern: 'reject|declin' } }));
+});
+
+test('a drop-in with a reduced rating is still a function change; negated safety is not safety-critical', async () => {
+  const { detectFffHints, detectSafetySignals, extractParts } = await import('../src/domain/index.js');
+  assert.equal(detectFffHints('Drop-in replacement, same footprint. Current rating reduced from 1.5A to 0.8A.').function, true);
+  assert.equal(detectFffHints('Drop-in replacement, same footprint.').fit, false);
+  assert.ok(!detectSafetySignals('This is not a safety-critical part.').includes('safety-critical'));
+  assert.deepEqual(extractParts('Replace H-100 with H-101'), ['H-100', 'H-101']);
+});
+
+test('concurrent validator calls log one gate event, and a deleted Jira anchor is still caught', async () => {
+  const site = await setup();
+  await Promise.all(Array.from({ length: 6 }, () => toRelease()));
+  assert.equal((await ledger()).filter((e) => e.type === 'GATE_BLOCKED').length, 1);
+  for (let i = 0; i < 3; i++) await appendLedger('ENG-1', { type: 'PROFILE_UPDATED', summary: `e${i}` });
+  site.props.delete('ENG-1/rippleguard-ledger');
+  const n = (await ledger()).length;
+  for (const k of [`ledger:ENG-1:${String(n).padStart(6, '0')}`]) site.kv.delete(k);
+  site.kv.set('ledgerhead:ENG-1', site.kv.get(`ledger:ENG-1:${String(n - 1).padStart(6, '0')}`));
+  const { verification } = await getLedgerWithVerification('ENG-1');
+  assert.equal(verification.valid, false);
+});

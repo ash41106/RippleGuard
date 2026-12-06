@@ -150,7 +150,7 @@ export async function checkChangeImpact(payload, context) {
         .map((h) => `${h.ecoKey} (${h.status}, risk ${h.riskScore ?? '?'} ${h.riskBand || ''}${h.proposedPart ? `, replacement ${h.proposedPart}` : ''}${h.pendingApprovals.length ? `, pending: ${h.pendingApprovals.join(', ')}` : ''})`)
         .join('; ')}. ${recommendation}.${h0.restricted ? ' Some ECO details are restricted for you.' : ''}`;
     } else {
-      recommendation = 'No active ECO holds';
+      recommendation = incoming.length ? `No hold on ${part} itself; it is a proposed replacement part` : 'No active ECO holds';
       summary = `${part} has no active RippleGuard ECO hold.`;
     }
     if (incoming.length) summary += ` ${part} is the proposed replacement part on ${unique(incoming.map((h) => h.ecoKey)).join(', ')} (not yet released).`;

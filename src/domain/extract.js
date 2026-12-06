@@ -18,7 +18,7 @@ export const STANDARD_PREFIXES = Object.freeze([
  */
 export const NON_PART_PREFIXES = Object.freeze([
   'SOP', 'WI', 'DOC', 'ECO', 'ECR', 'ECN', 'DCN', 'NCR', 'CAPA', 'RFC', 'CVE', 'REV', 'PO', 'PR', 'SN', 'LOT',
-  'IP', 'FY', 'CW', 'KW', 'WK', 'Q', 'H', 'PPAP', 'FAI', 'APQP', 'FMEA', 'PFMEA', 'DFMEA', 'TP', 'HTTP', 'UTF',
+  'IP', 'FY', 'CW', 'KW', 'WK', 'Q', 'PPAP', 'FAI', 'APQP', 'FMEA', 'PFMEA', 'DFMEA', 'HTTP', 'UTF',
   'SHA', 'MD', 'COVID', 'USB', 'RS', 'XP', 'CAN', 'I2C', 'SPI', 'GPIO', 'WIFI', 'BT', 'LTE', 'IEEE', 'RFID', 'NFC', 'PCIE', 'SATA', 'DDR', 'LPDDR', 'HDMI',
 ]);
 
@@ -61,7 +61,9 @@ const SAFETY_RULES = [
 export function detectSafetySignals(text) {
   const t = str(text);
   if (!t) return [];
-  return SAFETY_RULES.filter(([, res]) => res.some((re) => re.test(t))).map(([label]) => label);
+  // "is not a safety-critical part" must not raise the flag.
+  const positive = t.replace(/\b(?:is\s+not|isn't|not|non|never|no)\s+(?:a\s+|an\s+|the\s+)?safety[\s-]critical\b/gi, ' ');
+  return SAFETY_RULES.filter(([label, res]) => res.some((re) => (label === 'safety-critical' ? hasUnnegated(positive, re) : re.test(t)))).map(([label]) => label);
 }
 
 // ---------------------------------------------------------------- part numbers
@@ -262,7 +264,9 @@ function hasUnnegated(text, re) {
 const FORM_RE = /\b(?:dimension\w*|footprint|envelope|outline|shape|geometry|size|weight|mass|housing|colou?r|finish|appearance|height|width|length|thickness|pinout|pin-out)\b/i;
 const FIT_RE = /\b(?:footprint|pinout|pin-out|pin\s+assignment|mating|interface|mounting|hole\s+pattern|bolt\s+pattern|keying|thread|tolerance|clearance|dimension\w*|connector\s+(?:type|family|series)|harness\s+length)\b/i;
 const FUNCTION_RE = /\b(?:rating|rated|current|ampacity|voltage|material|alloy|performance|capacity|resistance|impedance|temperature\s+range|efficiency|torque\s+(?:spec|value|limit)|firmware|software|function(?:al|ality)?|output|power|strength|durability|ip\s?\d{2})\b/i;
-const NO_FFF_RE = /(?:\bno\s+(?:change|impact)\s+(?:to|on|in)\s+(?:form|fff)\b|\bform[\s,/-]+fit[\s,/-]+(?:and\s+|&\s+)?function\s+(?:unchanged|equivalent|identical|not\s+affected)|\bfff[\s-]+(?:equivalent|unchanged|neutral)\b|\bdrop[\s-]?in\s+replacement\b|\btypo\b|\bspelling\b|\beditorial\b)/i;
+/** "Drop-in replacement" vouches for form and fit only, never for function (rating, voltage...). */
+const DROP_IN_RE = /\bdrop[\s-]?in\s+replacement\b/i;
+const NO_FFF_RE = /(?:\bno\s+(?:change|impact)\s+(?:to|on|in)\s+(?:form|fff)\b|\bform[\s,/-]+fit[\s,/-]+(?:and\s+|&\s+)?function\s+(?:unchanged|equivalent|identical|not\s+affected)|\bfff[\s-]+(?:equivalent|unchanged|neutral)\b|\btypo\b|\bspelling\b|\beditorial\b)/i;
 
 /**
  * Heuristic Form/Fit/Function impact hints.
@@ -279,8 +283,9 @@ export function detectFffHints(text) {
       !/\b(?:different|new|larger|smaller|changed)\s+(?:footprint|pinout|dimensions?)\b/i.test(t)) {
     return res;
   }
-  res.form = hasUnnegated(t, FORM_RE);
-  res.fit = hasUnnegated(t, FIT_RE);
+  const dropIn = DROP_IN_RE.test(t) && !/\bnot\s+(?:a\s+)?drop[\s-]?in\b/i.test(t);
+  res.form = !dropIn && hasUnnegated(t, FORM_RE);
+  res.fit = !dropIn && hasUnnegated(t, FIT_RE);
   res.function = hasUnnegated(t, FUNCTION_RE);
   return res;
 }

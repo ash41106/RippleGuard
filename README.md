@@ -12,7 +12,7 @@
   <img alt="Teamwork Graph" src="https://img.shields.io/badge/Teamwork-Graph-E2B203?style=for-the-badge"/>
 </p>
 <p>
-  <img alt="Tests" src="https://img.shields.io/badge/tests-57%20passing-22A06B?style=flat-square"/>
+  <img alt="Tests" src="https://img.shields.io/badge/tests-83%20passing-22A06B?style=flat-square"/>
   <img alt="Node" src="https://img.shields.io/badge/node-22%2B-339933?style=flat-square&logo=node.js&logoColor=white"/>
   <img alt="React" src="https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=black"/>
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square"/>
@@ -197,10 +197,10 @@ forge install -e production --site <your-site>.atlassian.net --product jira
 ## 🧭 Try it in 60 seconds
 1. Open **Apps → RippleGuard → Sample Data**. Choose a Jira project and a Confluence space (and a JSM desk, optionally), then click **Load sample data**.
 2. Open the created ECO (*"Replace battery connector BC-X200 with BC-Y350 on ES-300 pack"*). In the **RippleGuard Impact Radar** panel, click **Run impact analysis**.
-3. Try to move the ECO to *Done*. **The gate blocks it** and lists the pending approvers.
+3. Try to move the ECO to *Done*. **The gate blocks it** and lists the pending approvers. (The gate only applies to workflows where a Jira admin attached the *RippleGuard production gate* validator, see Quick start.)
 4. Click **Create approvals**, then **Post SOP redlines**. Open *SOP-ASM-014* in Confluence to see the redline.
 5. Ask Rovo: *"@RippleGuard what breaks if we replace BC-X200?"*
-6. Complete the approval sub-tasks. The gate now passes. Click **Publish audit report** and check that the ledger shows **Chain intact ✓**.
+6. Complete the approval sub-tasks. **Sign-off is revision-bound and separation-of-duties is on by default**: the ECO reporter cannot sign, only the task's assignee (or a configured department approver) can, app accounts cannot, and without configured approvers one person cannot sign several departments. A solo evaluator should either configure approvers per department in **Settings → Approvals** or relax `approvalPolicy` (`independentApprover`, `assigneeMustSign`) there; invite a second user to approve for the full experience. The gate now passes. Click **Publish audit report** and check that the ledger shows **Chain intact ✓**.
 7. Open **What-If Simulator** and try your own change.
 
 ## 🤖 Rovo agent & MCP
@@ -224,7 +224,7 @@ forge install -e production --site <your-site>.atlassian.net --product jira
 ## 🧪 Quality
 
 ```bash
-npm test          # 57 unit tests for the domain engine (node:test)
+npm test          # 83 tests: domain engine + integration tests on an in-memory Jira/Confluence/KVS (node:test)
 npm run smoke     # end-to-end smoke of every service against a mocked Forge runtime
 npm run build     # both Custom UI bundles
 ```

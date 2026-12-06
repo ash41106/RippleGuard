@@ -227,6 +227,17 @@ async function writeAnchor(ecoKey, event) {
   }
 }
 
+/** A second anchor in KVS, so deleting or rewriting the Jira property alone doesn't hide a truncation. */
+const kvAnchorKey = (ecoKey) => `ledgeranchor:${sanitizeKeyPart(ecoKey)}`;
+async function writeKvAnchor(ecoKey, event) {
+  try {
+    const cur = await kvGet(kvAnchorKey(ecoKey));
+    if (!cur || (Number(cur.seq) || 0) < event.seq) await kvSet(kvAnchorKey(ecoKey), { seq: event.seq, hash: event.hash, ts: event.ts });
+  } catch (err) {
+    logError('ledger.kvAnchor', err, { ecoKey });
+  }
+}
+
 /** The anchored `{ seq, hash, ts }` for an ECO, null when there is none, undefined when it cannot be read. */
 export async function getLedgerAnchor(ecoKey) {
   try {
@@ -278,6 +289,7 @@ export async function appendLedger(ecoKey, { type, actorAccountId, summary, data
     } catch (err) {
       logError('ledger.head', err, { ecoKey, seq: event.seq }); // the head is only a hint; the next append catches up
     }
+    await writeKvAnchor(ecoKey, event);
     await writeAnchor(ecoKey, event);
     log('ledger.append', { ecoKey, type, seq: event.seq });
     return event;
@@ -351,7 +363,10 @@ export function checkAnchor(events, anchor) {
 }
 
 export async function getLedgerWithVerification(ecoKey, { anchor: withAnchor = true } = {}) {
-  const anchor = withAnchor ? await getLedgerAnchor(ecoKey) : null;
+  const jiraAnchor = withAnchor ? await getLedgerAnchor(ecoKey) : null;
+  const kvAnchor = withAnchor ? await kvGet(kvAnchorKey(ecoKey)).catch(() => null) : null;
+  const anchors = [jiraAnchor, kvAnchor].filter(Boolean);
+  const anchor = anchors.sort((x, y) => y.seq - x.seq)[0] || (jiraAnchor === undefined ? undefined : null);
   const events = await loadLedger(ecoKey, anchor?.seq || 0);
   let verification;
   try {
@@ -360,11 +375,17 @@ export async function getLedgerWithVerification(ecoKey, { anchor: withAnchor = t
     logError('ledger.verify', err, { ecoKey });
     verification = { valid: false, count: events.length, brokenAt: null, headHash: null, error: err.message, reason: err.message };
   }
-  const anchorCheck = checkAnchor(events, anchor);
+  let anchorCheck = checkAnchor(events, anchor);
+  for (const extra of anchors) {
+    const c = checkAnchor(events, extra);
+    if (c.ok === false) anchorCheck = c;
+  }
+  if (anchor === undefined || (jiraAnchor === undefined && anchors.length === 0)) anchorCheck = { ok: null, reason: 'The Jira anchor could not be read; only the hash chain was verified.' };
   verification = {
     ...verification,
     anchor: anchor || null,
     anchorOk: anchorCheck.ok,
+    unverified: anchorCheck.ok === null && !!anchorCheck.reason,
     valid: !!verification.valid && anchorCheck.ok !== false,
     reason: verification.valid ? anchorCheck.reason || verification.reason || null : verification.reason
   };
@@ -377,6 +398,7 @@ export async function deleteLedger(ecoKey) {
   const keys = new Set([...rows.map((r) => r.key), ...events.map((e) => ledgerEventKey(ecoKey, e.seq))]);
   for (const k of keys) await kvDelete(k);
   await kvDelete(ledgerHeadKey(ecoKey));
+  await kvDelete(kvAnchorKey(ecoKey));
   return keys.size;
 }
 

@@ -110,6 +110,15 @@
   - Seed-result counts rendered correctly (the backend returns arrays).
   - The part regex now accepts letter-suffixed part numbers (`TRM-08A`), with a regression test.
 
+### 2026-12-06, Step 5: second strict-tester round (70/100) remediation
+- **Gate:** the signer's assignee comes from the creation record, so reassigning a task to yourself no longer qualifies. With no designated approvers one person can't sign several departments.
+- **Config validation:** rejection pattern must match Rejected/Declined and not Done/Approved/Closed; part-number patterns with nested quantifiers (ReDoS) or over 600 characters are refused.
+- **Extraction:** a drop-in replacement no longer hides a rating change; negated "safety-critical" is ignored; interface prefixes (USB, RS, CAN, I2C...) are not part numbers.
+- **Ledger:** second KVS anchor plus an `unverified` flag; gate-event dedupe is atomic; a remembered "ready" is trusted for 10 minutes only.
+- **Redaction:** hidden items scrubbed from the narrative and quantities.
+- **Docs and UI:** README test count (83), approval policy and solo-evaluator guidance, demo setup note, "proposed replacement" hold wording, ledger-unverified lozenge in the panel header, narrow-width (360px) CSS.
+- Tests: 83 passing, smoke OK, UI build OK. Still open: numeric P/N and ref-designator extraction, people roles in redaction.
+
 ### 2026-12-06, Step 4: strict-tester remediation (gate trust model v2)
 A strict test scored the app 54/100. Fixed in this step (all covered by `test/integration.test.js`, which runs the real services against an in-memory Jira/Confluence/KVS in `test/helpers/fakeForge.js`):
 - **Gate trust model.** Approvals are bound to the ECO revision (fingerprint of the material profile fields), recorded in KVS at creation (labels alone never count), re-read directly (not from the search index), and judged by who signed: rejected statuses/resolutions block; the ECO author, a non-assignee, or an automation account does not count.

@@ -20,3 +20,7 @@
 - Use 1080p, browser zoom at 110%, dark mode for the radar shots and light mode for Confluence.
 - Pre-seed the sample data once, and record the seed step separately so it isn't slow on camera.
 - Add captions; judges often watch without sound.
+
+
+## Setup note for the demo
+The gate enforces separation of duties. Before recording, either configure department approvers in Settings, or use two accounts: one reports the ECO and another signs the approval sub-tasks. A single account cannot approve its own ECO. Also make sure the *RippleGuard production gate* validator is attached to the ECO workflow's transition to Done.
