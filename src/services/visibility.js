@@ -48,6 +48,18 @@ function scrub(value, patterns) {
   return value;
 }
 
+/** Keep approvers, and owners/assignees of items the viewer can see, with only the roles the viewer can justify. */
+function visiblePeople(people, docs, tickets) {
+  const docOwners = new Set(docs.map((d) => d.ownerAccountId).filter(Boolean));
+  const assignees = new Set(tickets.map((t) => t.assigneeAccountId).filter(Boolean));
+  const out = [];
+  for (const p of people || []) {
+    const roles = (p.roles || []).filter((r) => String(r).startsWith('approver:') || (r === 'doc-owner' && docOwners.has(p.accountId)) || (/ticket-assignee$/.test(String(r)) && assignees.has(p.accountId)));
+    if (roles.length) out.push({ ...p, roles });
+  }
+  return out;
+}
+
 /**
  * @returns {Promise<{ analysis: object|null, restricted: {documents:number,tickets:number,conflicts:number}|null }>}
  */
@@ -70,7 +82,6 @@ export async function redactAnalysisForViewer(analysis, { as = 'user' } = {}) {
     return { analysis: copy, restricted: null };
   }
   const restricted = { documents: hiddenDocs.length, tickets: hiddenTickets.length, conflicts: hiddenConflicts.length };
-  const hiddenOwners = new Set([...hiddenDocs.map((d) => d.ownerAccountId), ...hiddenTickets.map((t) => t.assigneeAccountId)].filter(Boolean));
   const secrets = unique([
     ...hiddenDocs.map((d) => d.title),
     ...hiddenTickets.flatMap((t) => [t.key, t.summary]),
@@ -83,10 +94,10 @@ export async function redactAnalysisForViewer(analysis, { as = 'user' } = {}) {
     documents: docs.filter((d) => pages.has(String(d.id))),
     tickets: tickets.filter((t) => issues.has(t.key)),
     conflicts: conflicts.filter((c) => issues.has(c.key)),
-    people: (impacts.people || []).filter((p) => !hiddenOwners.has(p.accountId) || (p.roles || []).some((r) => String(r).startsWith('approver:')))
+    people: visiblePeople(impacts.people, docs.filter((d) => pages.has(String(d.id))), tickets.filter((t) => issues.has(t.key)))
   };
   patterns.push(/(a restricted item)\s*\((?:qty|quantity)[^)]*\)/gi);
-  for (const k of ['risk', 'departments', 'classification', 'delay', 'disposition', 'compliance', 'warnings']) copy[k] = scrub(copy[k], patterns);
+  for (const k of ['risk', 'departments', 'classification', 'delay', 'disposition', 'compliance', 'warnings', 'evidence', 'summary', 'notes', 'checks', 'recommendations']) copy[k] = scrub(copy[k], patterns);
   copy.restricted = restricted;
   try {
     copy.graph = buildGraph(copy);

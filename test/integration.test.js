@@ -385,3 +385,21 @@ test('concurrent validator calls log one gate event, and a deleted Jira anchor i
   const { verification } = await getLedgerWithVerification('ENG-1');
   assert.equal(verification.valid, false);
 });
+
+test('a forged Jira anchor cannot flag the ledger as tampered, and is restored on the next event', async () => {
+  const site = await setup();
+  await appendLedger('ENG-1', { type: 'PROFILE_UPDATED', summary: 'a' });
+  site.props.set('ENG-1/rippleguard-ledger', { seq: 999, hash: 'x' });
+  await appendLedger('ENG-1', { type: 'PROFILE_UPDATED', summary: 'b' });
+  const { verification } = await getLedgerWithVerification('ENG-1');
+  assert.equal(verification.valid, true);
+});
+
+test('config cannot switch the gate off, and a release-like Done status is still gated', async () => {
+  const { validateConfigInput } = await import('../src/handlers/resolvers.js');
+  const { isGatedTarget } = await import('../src/handlers/validator.js');
+  assert.throws(() => validateConfigInput({ gatedStatuses: [], gateDoneCategory: false }, {}), /never block/);
+  assert.throws(() => validateConfigInput({ approvalPolicy: { rejectionPattern: '(a|aa)+$' } }, {}), /nested quantifiers/);
+  assert.equal(isGatedTarget({ name: 'Released - Not Approved Variants', category: 'done' }, { gatedStatuses: [], gateDoneCategory: true }), true);
+  assert.equal(isGatedTarget({ name: 'Rejected', category: 'done' }, { gatedStatuses: [], gateDoneCategory: true }), false);
+});

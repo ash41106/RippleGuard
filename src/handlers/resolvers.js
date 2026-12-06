@@ -6,7 +6,7 @@ import ResolverModule from '@forge/resolver';
 
 // Works with both the Forge bundler (default = class) and plain Node ESM/CJS interop (default = module.exports).
 const Resolver = ResolverModule.default || ResolverModule;
-import { adf, changeRevision } from '../domain/index.js';
+import { adf, changeRevision, DEFAULT_CONFIG } from '../domain/index.js';
 import { AppError, ErrorCodes, deadline, mapLimitSettled, toErrorInfo, withTimeout, log, logError } from '../services/http.js';
 import * as jira from '../services/jira.js';
 import * as confluence from '../services/confluence.js';
@@ -403,21 +403,34 @@ define('page.getConfig', async () => {
   return { config, isAdmin };
 });
 
-/** Reject settings that would silently break extraction or sign-off. */
-export function validateConfigInput(input) {
+/** Heuristic ReDoS guard: too long, or a quantified group that itself contains a quantifier or an alternation. */
+function riskyRegex(src) {
+  return src.length > 600 || /\((?:[^()\\]|\\.)*(?:[+*{]|\|)(?:[^()\\]|\\.)*\)\s*[+*{]/.test(src);
+}
+
+/** Reject settings that would silently break extraction or sign-off. `previous` is the stored config, to judge the merged result. */
+export function validateConfigInput(input, previous = {}) {
   const invalid = (message) => new AppError(ErrorCodes.VALIDATION, message);
   if (!input || typeof input !== 'object') throw invalid('config is required');
   if (input.partNumberPattern !== undefined) {
     try {
       const src = String(input.partNumberPattern);
       new RegExp(src);
-      if (src.length > 600 || /\((?:[^()\\]|\\.)*[+*{](?:[^()\\]|\\.)*\)\s*[+*{]/.test(src)) throw new Error('it is too complex or has nested quantifiers that can hang matching');
+      // The shipped default (and an unchanged stored value) is trusted; only new patterns are screened.
+      if (src !== DEFAULT_CONFIG.partNumberPattern && src !== previous.partNumberPattern && riskyRegex(src)) throw new Error('it is too complex or has nested quantifiers that can hang matching');
     } catch (e) {
       throw invalid(`Part number pattern is not a valid regular expression: ${e.message}`);
     }
   }
   if (input.gatedStatuses !== undefined && (!Array.isArray(input.gatedStatuses) || input.gatedStatuses.some((s) => typeof s !== 'string'))) {
     throw invalid('gatedStatuses must be a list of status names.');
+  }
+  if (input.gatedStatuses !== undefined || input.gateDoneCategory !== undefined) {
+    const statuses = input.gatedStatuses !== undefined ? input.gatedStatuses : previous.gatedStatuses;
+    const doneCat = input.gateDoneCategory !== undefined ? input.gateDoneCategory : previous.gateDoneCategory;
+    if (!(statuses || []).some((x) => String(x).trim()) && !doneCat) {
+      throw invalid('At least one gated status, or "gate every Done-category status", must be set; otherwise the production gate would never block anything.');
+    }
   }
   if (input.approvalLabel !== undefined && !/^[A-Za-z0-9_-]{2,50}$/.test(String(input.approvalLabel))) {
     throw invalid('approvalLabel must be a single Jira label (letters, digits, - and _).');
@@ -436,6 +449,7 @@ export function validateConfigInput(input) {
     } catch (e) {
       throw invalid(`The rejection pattern is not a valid regular expression: ${e.message}`);
     }
+    if (riskyRegex(String(policy.rejectionPattern))) throw invalid('The rejection pattern is too long or has nested quantifiers that can hang matching.');
     if (!['Rejected', 'Declined'].every((s) => re.test(s))) throw invalid('The rejection pattern must match at least "Rejected" and "Declined", otherwise refusals would count as approvals.');
     if (['Done', 'Approved', 'Closed'].some((s) => re.test(s))) throw invalid('The rejection pattern matches normal completion statuses (Done, Approved, Closed), so no approval could ever pass.');
   }
@@ -444,8 +458,8 @@ export function validateConfigInput(input) {
 define('page.saveConfig', async (payload, context) => {
   if (!(await jira.isJiraAdmin())) throw new AppError(ErrorCodes.FORBIDDEN, 'Only Jira administrators can change RippleGuard settings.');
   const input = payload.config;
-  validateConfigInput(input);
   const previous = await getStoredConfig();
+  validateConfigInput(input, previous);
   const next = { ...previous, ...input };
   if (input.approvalPolicy) next.approvalPolicy = { ...(previous.approvalPolicy || {}), ...input.approvalPolicy };
   const config = await saveConfig(next);

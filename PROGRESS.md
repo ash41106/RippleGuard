@@ -16,7 +16,7 @@
 | Research: Forge APIs, competitors, domain | ✅ Done | `docs/research/` |
 | `manifest.yml` | ✅ Validated with Atlassian's `@forge/manifest` validator; all 25 scopes checked against the scope registry | `manifest.yml` |
 | Architecture & contracts | ✅ Done | `docs/ARCHITECTURE.md` |
-| Domain engine | ✅ Done, 57 unit + e2e tests passing | `src/domain`, `test/` |
+| Domain engine | ✅ Done; 86 unit + integration tests passing | `src/domain`, `test/` |
 | Integration layer | ✅ Done; `npm run smoke` passes against a mocked Forge runtime | `src/services`, `src/handlers` |
 | Custom UI: issue panel + global page | ✅ Done; builds cleanly, light/dark, narrow widths | `static/ui` |
 | Backend correctness review | ✅ Done, 6 runtime bugs fixed (see log) | — |
@@ -109,6 +109,13 @@
   - `issueSummary` added to `panel.getState`.
   - Seed-result counts rendered correctly (the backend returns arrays).
   - The part regex now accepts letter-suffixed part numbers (`TRM-08A`), with a regression test.
+
+### 2026-12-06, Step 6: third strict-tester round (74/100) remediation
+- Extraction: digit-leading parts (1N4148, 74HC595), context-labelled numeric P/N, flight/life-critical, negation for every safety signal.
+- Ledger: KVS anchor is authoritative; a forged Jira anchor property only warns and is restored on the next event.
+- Config: cannot disable the gate; rejection pattern ReDoS-checked; alternation-based ReDoS caught.
+- Gate: release-like Done statuses are never exempted as rejections. Redaction: people roles scrubbed, more fields scrubbed.
+- README: known-limitations section. Tests: 86 passing.
 
 ### 2026-12-06, Step 5: second strict-tester round (70/100) remediation
 - **Gate:** the signer's assignee comes from the creation record, so reassigning a task to yourself no longer qualifies. With no designated approvers one person can't sign several departments.

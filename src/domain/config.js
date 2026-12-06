@@ -35,7 +35,7 @@ function deepFreeze(o) {
 
 /** Default configuration, exactly as specified in the architecture contract. Deep-frozen: use mergeConfig() to get a mutable copy. */
 export const DEFAULT_CONFIG = deepFreeze({
-  partNumberPattern: '\\b(?:(?=[A-Z0-9./-]*?\\d\\d)[A-Z]{1,6}(?=\\d|[-.][A-Z0-9])[A-Z0-9]{0,24}(?:[-.][A-Z0-9]{1,12}){0,6}(?:/[A-Z0-9]{1,10})?|\\d{2,8}(?:-\\d{1,8}){2,5}|\\d{3,8}-\\d?[A-Z]{1,3}\\d?)(?![A-Za-z0-9_]|[-.][A-Z0-9])',
+  partNumberPattern: '\\b(?:(?=[A-Z0-9./-]*?\\d\\d)[A-Z]{1,6}(?=\\d|[-.][A-Z0-9])[A-Z0-9]{0,24}(?:[-.][A-Z0-9]{1,12}){0,6}(?:/[A-Z0-9]{1,10})?|\\d{2,8}(?:-\\d{1,8}){2,5}|\\d{3,8}-\\d?[A-Z]{1,3}\\d?|\\d{1,2}[A-Z]{1,3}\\d{2,6}[A-Z]?|(?<=\\b(?:P\\/N|PN|[Pp]art(?:\\s*(?:no\\.?|number|#))?|[Ii]tem)\\s*[:#]?\\s*)\\d{5,9}|(?<=\\b(?:replaced\\s+by|replaces?|replace[sd]?\\s+with|supersedes|superseded\\s+by|with|to|->|\\u2192)\\s+)\\d{6,9})(?![A-Za-z0-9_]|[-.][A-Z0-9])',
   ecoDetection: {
     labels: ['eco', 'rippleguard'],
     issueTypeNames: ['ECO', 'Engineering Change', 'Change Order', 'ECR'],

@@ -12,7 +12,7 @@
   <img alt="Teamwork Graph" src="https://img.shields.io/badge/Teamwork-Graph-E2B203?style=for-the-badge"/>
 </p>
 <p>
-  <img alt="Tests" src="https://img.shields.io/badge/tests-83%20passing-22A06B?style=flat-square"/>
+  <img alt="Tests" src="https://img.shields.io/badge/tests-86%20passing-22A06B?style=flat-square"/>
   <img alt="Node" src="https://img.shields.io/badge/node-22%2B-339933?style=flat-square&logo=node.js&logoColor=white"/>
   <img alt="React" src="https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=black"/>
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square"/>
@@ -224,12 +224,19 @@ forge install -e production --site <your-site>.atlassian.net --product jira
 ## 🧪 Quality
 
 ```bash
-npm test          # 83 tests: domain engine + integration tests on an in-memory Jira/Confluence/KVS (node:test)
+npm test          # 86 tests: domain engine + integration tests on an in-memory Jira/Confluence/KVS (node:test)
 npm run smoke     # end-to-end smoke of every service against a mocked Forge runtime
 npm run build     # both Custom UI bundles
 ```
 
 The manifest is validated with Atlassian's own `@forge/manifest` validator. Every scope has been checked against the Forge scope registry.
+
+## ⚠️ Known limitations
+- **Not yet verified on a live site.** Everything is tested against an in-memory Jira/Confluence/KVS fake; Forge-specific behaviours (changelog authorship, KVS query consistency, validator timeouts) need confirming after `forge deploy`. See *Open risks* in PROGRESS.md.
+- **Part-number extraction is heuristic.** It understands formats like `BC-X200`, `1N4148`, `74HC595`, `123-456-789`, and plain numbers after "P/N", "part number", "replaced by" or "supersedes". It does not parse reference designators (R12, C14), material grades, or bare numbers with no context. Always review the extracted parts in the **Profile** tab; edits are saved and bind the approvals to that revision.
+- **The gate applies only to workflows where a Jira admin attached the RippleGuard validator.**
+- **The ledger is tamper-evident, not tamper-proof.** The hash chain and a KVS anchor detect edits and truncation by anyone but the app itself; the Jira anchor property is only a mirror.
+- **Separation of duties is on by default** (see Try it in 60 seconds); an admin can relax it in Settings.
 
 ## 📁 Project structure
 

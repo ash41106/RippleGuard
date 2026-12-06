@@ -250,3 +250,17 @@ test('extractParts matches letter-suffixed part numbers like TRM-08A', () => {
     ['BC-X200', 'TRM-08A', 'BC-Y350']
   );
 });
+
+test('extraction handles digit-leading parts, labelled P/N numbers and negated safety text', async () => {
+  const { extractParts, parseChangeIntent, detectSafetySignals } = await import('../src/domain/index.js');
+  assert.deepEqual(parseChangeIntent('ECO: Replace 1N4148 with BAT54\nCurrent part: 1N4148\nProposed part: BAT54'), { currentPart: '1N4148', proposedPart: 'BAT54', verb: 'replace' });
+  assert.ok(extractParts('Use 74HC595 shift register').includes('74HC595'));
+  const n = parseChangeIntent('PN 7001234 replaced by 7001235. Flight-critical fastener');
+  assert.equal(n.currentPart, '7001234');
+  assert.equal(n.proposedPart, '7001235');
+  assert.ok(detectSafetySignals('Flight-critical fastener').includes('safety-critical'));
+  assert.deepEqual(detectSafetySignals('Not safety-critical. No high voltage.'), []);
+  assert.deepEqual(detectSafetySignals('Safety critical: no'), []);
+  assert.ok(detectSafetySignals('Must not exceed 60V').includes('high voltage'));
+  assert.deepEqual(extractParts('Ordered 5000 pieces on 20261206 for 12345 units'), []);
+});

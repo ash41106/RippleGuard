@@ -42,6 +42,8 @@ export function isGatedTarget(status, config) {
   if ((config.gatedStatuses || []).some((s) => String(s).toLowerCase() === name)) return true;
   if (!config.gateDoneCategory || status.category !== 'done') return false;
   // Cancelling or rejecting a change is not releasing it.
+  // A status that also reads like a release ('Released - Not Approved Variants') is never exempted.
+  if (/\b(?:release[ds]?|implement\w*|production|ready)\b/i.test(status.name)) return true;
   return !isRejection(status.name, null, config.approvalPolicy);
 }
 

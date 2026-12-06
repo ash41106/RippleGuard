@@ -47,7 +47,7 @@ const SAFETY_RULES = [
   ['flammability', [/\bflammab/i, /\bUL\s?-?94\b/i, /\bV-0\b/, /\bfire\b/i]],
   ['crimp/pull test', [/\bcrimp/i, /\bpull[\s-]?(?:test|force)\b/i]],
   ['critical-to-quality', [/\bCTQ\b/, /\bcritical[\s-]to[\s-]quality\b/i, /\bkey\s+characteristic/i]],
-  ['safety-critical', [/\bsafety[\s-]critical\b/i, /\bsafety\s+(?:characteristic|item|part|function)\b/i]],
+  ['safety-critical', [/\bsafety[\s-]critical\b/i, /\b(?:flight|life|mission)[\s-]critical\b/i, /\bsafety\s+(?:characteristic|item|part|function)\b/i]],
   ['UL/IEC 62133', [/\b(?:UL|IEC)\s?-?\s?62133\b/i, /\bUL\s?-?\s?(?:2271|2580|1642|2849)\b/i, /\bUN\s?38\.3\b/i]],
   ['PPE', [/\bPPE\b/, /\binsulated\s+gloves\b/i, /\bsafety\s+glasses\b/i, /\bface\s+shield\b/i, /\barc[\s-]flash\b/i]],
   ['lockout/tagout', [/\block[\s-]?out\b/i, /\btag[\s-]?out\b/i, /\bLOTO\b/]],
@@ -58,12 +58,26 @@ const SAFETY_RULES = [
  * @param {unknown} text
  * @returns {string[]} canonical labels from SAFETY_SIGNALS, in that order
  */
+const SAFETY_NEGATION = /\b(?:no|not|non|without|never|isn't|is\s+not|nor)\s+(?:a\s+|an\s+|any\s+|the\s+)?$/i;
+function hasUnnegatedSafety(text, re) {
+  const g = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`);
+  let m;
+  while ((m = g.exec(text)) !== null) {
+    if (m[0].length === 0) {
+      g.lastIndex++;
+      continue;
+    }
+    if (!SAFETY_NEGATION.test(text.slice(Math.max(0, m.index - 20), m.index))) return true;
+  }
+  return false;
+}
+
 export function detectSafetySignals(text) {
   const t = str(text);
   if (!t) return [];
-  // "is not a safety-critical part" must not raise the flag.
-  const positive = t.replace(/\b(?:is\s+not|isn't|not|non|never|no)\s+(?:a\s+|an\s+|the\s+)?safety[\s-]critical\b/gi, ' ');
-  return SAFETY_RULES.filter(([label, res]) => res.some((re) => (label === 'safety-critical' ? hasUnnegated(positive, re) : re.test(t)))).map(([label]) => label);
+  // "no high voltage", "not safety-critical", "Safety critical: no" must not raise a flag.
+  const stripped = t.replace(/\bsafety[\s-]critical\s*[:=]\s*(?:no|none|n\/a|false)\b/gi, ' ');
+  return SAFETY_RULES.filter(([, res]) => res.some((re) => hasUnnegatedSafety(stripped, re))).map(([label]) => label);
 }
 
 // ---------------------------------------------------------------- part numbers

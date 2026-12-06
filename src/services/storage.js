@@ -213,7 +213,8 @@ export async function getLedgerHead(ecoKey) {
 async function writeAnchor(ecoKey, event) {
   try {
     const current = await getLedgerAnchor(ecoKey);
-    if (current && current.seq >= event.seq) return;
+    // The property is user-writable, so it is only ever a mirror of the KVS anchor: always restore the truth.
+    if (current && current.seq === event.seq && current.hash === event.hash) return;
     await withTimeout(
       request('jira', 'app', route`/rest/api/3/issue/${ecoKey}/properties/${LEDGER_ANCHOR_PROPERTY}`, {
         method: 'PUT',
@@ -366,7 +367,7 @@ export async function getLedgerWithVerification(ecoKey, { anchor: withAnchor = t
   const jiraAnchor = withAnchor ? await getLedgerAnchor(ecoKey) : null;
   const kvAnchor = withAnchor ? await kvGet(kvAnchorKey(ecoKey)).catch(() => null) : null;
   const anchors = [jiraAnchor, kvAnchor].filter(Boolean);
-  const anchor = anchors.sort((x, y) => y.seq - x.seq)[0] || (jiraAnchor === undefined ? undefined : null);
+  const anchor = kvAnchor || anchors[0] || (jiraAnchor === undefined ? undefined : null);
   const events = await loadLedger(ecoKey, anchor?.seq || 0);
   let verification;
   try {
@@ -375,16 +376,25 @@ export async function getLedgerWithVerification(ecoKey, { anchor: withAnchor = t
     logError('ledger.verify', err, { ecoKey });
     verification = { valid: false, count: events.length, brokenAt: null, headHash: null, error: err.message, reason: err.message };
   }
-  let anchorCheck = checkAnchor(events, anchor);
-  for (const extra of anchors) {
-    const c = checkAnchor(events, extra);
-    if (c.ok === false) anchorCheck = c;
+  // The KVS anchor is authoritative (only the app can write it). The Jira property is user-writable, so a
+  // disagreement there is reported as a warning and never marks the ledger as tampered by itself.
+  let anchorCheck;
+  let anchorWarning = null;
+  if (kvAnchor) {
+    anchorCheck = checkAnchor(events, kvAnchor);
+    if (jiraAnchor) {
+      const j = checkAnchor(events, jiraAnchor);
+      if (j.ok === false) anchorWarning = 'The Jira anchor property disagrees with the ledger and was ignored (it can be edited by any issue editor); it is restored on the next event.';
+    }
+  } else {
+    anchorCheck = checkAnchor(events, anchor);
   }
   if (anchor === undefined || (jiraAnchor === undefined && anchors.length === 0)) anchorCheck = { ok: null, reason: 'The Jira anchor could not be read; only the hash chain was verified.' };
   verification = {
     ...verification,
     anchor: anchor || null,
     anchorOk: anchorCheck.ok,
+    anchorWarning,
     unverified: anchorCheck.ok === null && !!anchorCheck.reason,
     valid: !!verification.valid && anchorCheck.ok !== false,
     reason: verification.valid ? anchorCheck.reason || verification.reason || null : verification.reason
