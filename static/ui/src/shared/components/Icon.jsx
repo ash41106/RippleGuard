@@ -48,6 +48,12 @@ const PATHS = {
   arrowRight: 'M5 12h14 M13 6l6 6-6 6',
   flag: 'M5 21V4 M5 4h11l-2 4 2 4H5',
   activity: 'M3 12h4l3-8 4 16 3-8h4',
+  checkCircle: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M8 12l3 3 5-6',
+  xCircle: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M9 9l6 6 M15 9l-6 6',
+  history: 'M3 12a9 9 0 1 0 3-6.7 M3 4v5h5 M12 7v5l3 2',
+  anchor: 'M12 8a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z M12 8v13 M5 12H2a10 10 0 0 0 20 0h-3 M8 11h8',
+  eyeOff: 'M3 3l18 18 M10.6 5.1A10 10 0 0 1 12 5c5 0 9 4.5 10 7a13 13 0 0 1-2.4 3.4 M6.6 6.6A13 13 0 0 0 2 12c1 2.5 5 7 10 7a9.6 9.6 0 0 0 4.2-.9 M9.9 9.9a3 3 0 0 0 4.2 4.2',
+  rocket: 'M5 15c-1.5 1.3-2 5-2 5s3.7-.5 5-2 M14 4c3-1.5 6-1 6-1s.5 3-1 6l-6 6-5-5z M9 10H5l3-4h4 M14 15v4l4-3v-4',
 };
 
 export default function Icon({ name, size = 16, color = 'currentColor', strokeWidth = 2, title, style, className }) {

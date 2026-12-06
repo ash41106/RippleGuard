@@ -1,0 +1,336 @@
+/**
+ * Integration tests: the real services, handlers and validator against an in-memory Jira / Confluence / KVS.
+ * Each test starts from a fresh site. They cover the release gate's trust model, revisions, the part-hold
+ * lifecycle, ledger integrity and the product-event handlers.
+ */
+import { installFakeSite, seedEco, approverConfig, signAll, adfDoc } from './helpers/fakeForge.js';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { runAnalysis } from '../src/services/analysis.js';
+import { createApprovals, evaluateGate } from '../src/services/approvalsService.js';
+import { saveConfig, appendLedger, getLedgerWithVerification, listHolds, getGateState, kvList } from '../src/services/storage.js';
+import { productionGate } from '../src/handlers/validator.js';
+import { issueTrigger, pipelineConsumer } from '../src/handlers/autopilot.js';
+import { checkChangeImpact, getEcoGateStatus } from '../src/handlers/actions.js';
+import { uiResolver } from '../src/handlers/resolvers.js';
+
+const clone = (v) => structuredClone(v);
+
+async function setup({ approvals = true, analysis = true, config = {} } = {}) {
+  const site = installFakeSite();
+  await saveConfig(approverConfig(config));
+  seedEco(site);
+  if (analysis) await runAnalysis({ issueKey: 'ENG-1', accountId: 'u-eng', mode: 'user' });
+  if (analysis && approvals) await createApprovals({ issueKey: 'ENG-1', accountId: 'u-eng', as: 'user' });
+  return site;
+}
+
+const gate = () => evaluateGate('ENG-1', { as: 'user' });
+const taskFor = (site, dept) => site.approvalsOf('ENG-1').find((t) => t.fields.labels.includes(`rg-dept-${dept}`) && !t.fields.labels.includes('rg-superseded'));
+const toRelease = (statusId = '10001') => productionGate({ issue: { id: '10100', key: 'ENG-1' }, transition: { to: { id: statusId } }, user: { accountId: 'u-eng' } });
+const ledger = async (key = 'ENG-1') => (await getLedgerWithVerification(key)).events;
+const fireUpdate = (site, key, fields, actor = 'u-lead') =>
+  issueTrigger({ eventType: 'avi:jira:updated:issue', issue: clone(site.issue(key)), changelog: { items: fields.map((f) => ({ field: f, fieldId: f })) }, atlassianId: actor }, {});
+
+test('approvals created for the analysed revision block until each is signed by its approver', async () => {
+  const site = await setup();
+  const g0 = await gate();
+  assert.equal(g0.state, 'blocked');
+  assert.ok(g0.pending.length >= 3);
+  assert.ok(site.approvalsOf('ENG-1').every((t) => t.fields.labels.some((l) => l.startsWith('rg-rev-'))));
+  signAll(site, 'ENG-1');
+  const g1 = await gate();
+  assert.deepEqual(g1.reasons, []);
+  assert.equal(g1.state, 'ready');
+  assert.ok(g1.approvals.every((a) => a.state === 'approved' && a.signedBy?.accountId === a.assignee?.accountId));
+  assert.equal((await toRelease()).result, true);
+});
+
+test('a rejected approval blocks release, whether rejected by status or by resolution', async () => {
+  const site = await setup();
+  signAll(site, 'ENG-1', { only: (t) => !t.fields.labels.includes('rg-dept-quality') });
+  site.transition(taskFor(site, 'quality').key, 'Rejected', 'u-qa');
+  let g = await gate();
+  assert.equal(g.state, 'blocked');
+  assert.match(g.reasons.join(' '), /refused/);
+  assert.equal((await toRelease()).result, false);
+
+  site.transition(taskFor(site, 'quality').key, 'In Progress', 'u-qa');
+  site.transition(taskFor(site, 'quality').key, 'Done', 'u-qa', { resolution: "Won't Do" });
+  g = await gate();
+  assert.equal(g.pending.find((a) => a.department === 'quality').state, 'rejected');
+  assert.ok((await ledger()).some((e) => e.type === 'APPROVAL_REJECTED' && e.actorAccountId === 'u-qa'));
+});
+
+test('self-signing, signing by someone else and automation sign-off do not count', async () => {
+  const site = await setup();
+  signAll(site, 'ENG-1', { only: (t) => !t.fields.labels.includes('rg-dept-quality') });
+  const key = taskFor(site, 'quality').key;
+  for (const [signer, why] of [['u-eng', /raised the ECO/], ['u-other', /not the assigned approver/], ['bot-user', /app or automation account/]]) {
+    site.transition(key, 'In Progress', signer);
+    site.transition(key, 'Done', signer);
+    const g = await gate();
+    assert.equal(g.state, 'blocked', signer);
+    assert.match(g.reasons.join(' '), why);
+  }
+  site.transition(key, 'In Progress', 'u-qa');
+  site.transition(key, 'Done', 'u-qa');
+  assert.equal((await gate()).state, 'ready');
+});
+
+test('a task created already done, with no recorded sign-off, does not count', async () => {
+  const site = await setup();
+  signAll(site, 'ENG-1', { only: (t) => !t.fields.labels.includes('rg-dept-quality') });
+  const task = taskFor(site, 'quality');
+  task.fields.status = site.statusOf('Done');
+  const g = await gate();
+  assert.equal(g.state, 'blocked');
+  assert.match(g.reasons.join(' '), /no verifiable sign-off/);
+});
+
+test('hand-made or copied approval labels never satisfy the gate', async () => {
+  const site = await setup({ approvals: false });
+  const a = await gate();
+  const rev = a.currentRevision.id;
+  for (const dept of ['engineering', 'quality', 'procurement', 'safety', 'manufacturing', 'regulatory', 'documentControl']) {
+    const fake = site.addIssue({ key: `ENG-${200 + site.nextKey++}`, summary: `[RippleGuard] ${dept} approval: ENG-1`, labels: ['rippleguard-approval', `rg-dept-${dept}`, `rg-rev-${rev}`], status: 'To Do', parent: 'ENG-1', assignee: 'u-qa', issuetype: { name: 'Sub-task', subtask: true } });
+    site.transition(fake.key, 'Done', 'u-qa');
+  }
+  const g = await gate();
+  assert.equal(g.state, 'blocked');
+  assert.match(g.reasons.join(' '), /not yet created/);
+  assert.ok(g.approvals.every((x) => x.state === 'invalid'));
+});
+
+test('the signature is read from the live task, not a stale search index', async () => {
+  const site = await setup();
+  signAll(site, 'ENG-1');
+  const key = taskFor(site, 'quality').key;
+  site.searchOverrides.set(key, clone(site.issue(key))); // the index still shows "Done"
+  site.transition(key, 'In Progress', 'u-qa');
+  const g = await gate();
+  assert.equal(g.state, 'blocked');
+  assert.equal(g.pending[0].department, 'quality');
+});
+
+test('editing the change after sign-off blocks release; new approvals supersede the old ones', async () => {
+  const site = await setup();
+  signAll(site, 'ENG-1');
+  assert.equal((await gate()).state, 'ready');
+  const oldTasks = site.approvalsOf('ENG-1').map((t) => t.key);
+
+  site.issue('ENG-1').fields.summary = 'ECO: Replace battery connector BC-X200 with ZZ-999 on ES-300 pack';
+  site.issue('ENG-1').fields.description = adfDoc('Current part: BC-X200\nProposed part: ZZ-999\nRating 40 A -> 20 A. Safety-critical high voltage connector.');
+  const changed = await gate();
+  assert.equal(changed.state, 'blocked');
+  assert.ok(changed.changes.some((c) => c.field === 'proposedPart' && c.to === 'ZZ-999'));
+  assert.equal((await toRelease()).result, false);
+  await assert.rejects(() => createApprovals({ issueKey: 'ENG-1', accountId: 'u-eng', as: 'user' }), /changed after it was analysed/);
+
+  const again = await runAnalysis({ issueKey: 'ENG-1', accountId: 'u-eng', mode: 'user' });
+  assert.equal(again.revision.number, 2);
+  const res = await createApprovals({ issueKey: 'ENG-1', accountId: 'u-eng', as: 'user' });
+  assert.equal(res.superseded.length, oldTasks.length);
+  assert.ok(res.created.length >= 3);
+  assert.ok(res.created.every((a) => /\(rev 2\)$/.test(site.issue(a.key).fields.summary)));
+  assert.ok(oldTasks.every((k) => site.issue(k).fields.labels.includes('rg-superseded')));
+  assert.equal(res.gate.state, 'blocked');
+  assert.ok((await ledger()).some((e) => e.type === 'APPROVALS_SUPERSEDED'));
+  signAll(site, 'ENG-1');
+  assert.equal((await gate()).state, 'ready');
+});
+
+test('approvals are never routed to the ECO author, and concurrent creation makes one set', async () => {
+  const site = installFakeSite();
+  await saveConfig(approverConfig({ departments: { quality: { approvers: [{ accountId: 'u-eng', displayName: 'Erin Engineer' }] } } }));
+  seedEco(site);
+  await runAnalysis({ issueKey: 'ENG-1', accountId: 'u-eng', mode: 'user' });
+  const results = await Promise.allSettled([createApprovals({ issueKey: 'ENG-1', accountId: 'u-eng' }), createApprovals({ issueKey: 'ENG-1', accountId: 'u-eng' })]);
+  assert.ok(results.some((r) => r.status === 'fulfilled'));
+  const departments = site.approvalsOf('ENG-1').map((t) => t.fields.labels.find((l) => l.startsWith('rg-dept-')));
+  assert.equal(new Set(departments).size, departments.length, 'one task per department');
+  assert.notEqual(taskFor(site, 'quality').fields.assignee?.accountId, 'u-eng');
+});
+
+test('concurrent ledger appends keep every event and the chain verifies', async () => {
+  installFakeSite().addIssue({ key: 'ENG-9', summary: 'ECO: test', labels: ['eco'] });
+  await Promise.all(Array.from({ length: 16 }, (_, i) => appendLedger('ENG-9', { type: 'PROFILE_UPDATED', summary: `edit ${i}` })));
+  const { events, verification } = await getLedgerWithVerification('ENG-9');
+  assert.equal(events.length, 16);
+  assert.deepEqual(events.map((e) => e.seq), Array.from({ length: 16 }, (_, i) => i + 1));
+  assert.equal(new Set(events.map((e) => e.summary)).size, 16);
+  assert.equal(verification.valid, true);
+});
+
+test('deleting the tail of the ledger or rewriting it is detected through the Jira anchor', async () => {
+  const site = installFakeSite();
+  site.addIssue({ key: 'ENG-9', summary: 'ECO: test', labels: ['eco'] });
+  for (let i = 0; i < 5; i++) await appendLedger('ENG-9', { type: 'PROFILE_UPDATED', summary: `edit ${i}` });
+  assert.equal(site.property('ENG-9', 'rippleguard-ledger').seq, 5);
+  const third = site.kv.get('ledger:ENG-9:000003');
+  site.kv.delete('ledger:ENG-9:000004');
+  site.kv.delete('ledger:ENG-9:000005');
+  site.kv.set('ledgerhead:ENG-9', third);
+  const { verification } = await getLedgerWithVerification('ENG-9');
+  assert.equal(verification.valid, false);
+  assert.match(verification.reason, /truncated/i);
+});
+
+test('releasing, reopening and deleting an ECO keeps its part holds in step', async () => {
+  const site = await setup({ approvals: false });
+  const held = async () => (await listHolds()).find((h) => h.ecoKey === 'ENG-1' && h.part === 'BC-X200');
+  assert.equal((await held()).active, true);
+
+  site.transition('ENG-1', 'Done', 'u-lead');
+  await fireUpdate(site, 'ENG-1', ['status']);
+  assert.equal((await held()).active, false);
+  assert.equal((await held()).inactiveReason, 'released');
+  site.transition('ENG-1', 'In Progress', 'u-lead');
+  await fireUpdate(site, 'ENG-1', ['status']);
+  assert.equal((await held()).active, true);
+  const types = (await ledger()).map((e) => e.type);
+  assert.equal(types.filter((t) => t === 'ECO_RELEASED').length, 1);
+  assert.equal(types.filter((t) => t === 'ECO_REOPENED').length, 1);
+
+  // A missed event: the read path reconciles against the live status.
+  site.transition('ENG-1', 'Done', 'u-lead');
+  const check = await checkChangeImpact({ partNumber: 'BC-X200' }, { accountId: 'u-eng' });
+  assert.equal(check.holds.filter((h) => h.ecoKey === 'ENG-1').length, 0);
+  assert.equal((await held()).active, false);
+
+  site.transition('ENG-1', 'In Progress', 'u-lead');
+  await fireUpdate(site, 'ENG-1', ['status']);
+  const eco = clone(site.issue('ENG-1'));
+  site.issues.delete('ENG-1');
+  await issueTrigger({ eventType: 'avi:jira:deleted:issue', issue: eco, atlassianId: 'u-lead' }, {});
+  assert.equal((await held()).inactiveReason, 'deleted');
+});
+
+test('a hold whose ECO cannot be checked stays active', async () => {
+  const site = await setup({ approvals: false });
+  site.fail(/app POST \/rest\/api\/3\/issue\/bulkfetch/, 500);
+  const check = await checkChangeImpact({ partNumber: 'BC-X200' }, { accountId: 'u-eng' });
+  assert.equal(check.onHold, true);
+});
+
+test('the validator gates every Done-category status except cancellation, even when the target is unreadable', async () => {
+  await setup();
+  assert.equal((await toRelease('10006')).result, false, 'Shipped is a Done-category status');
+  assert.equal((await toRelease('10005')).result, false, 'Ready for Production is gated by name');
+  assert.equal((await toRelease('10004')).result, true, 'cancelling is not releasing');
+  assert.equal((await toRelease('4')).result, true, 'In Review is not gated');
+  assert.equal((await toRelease('99999')).result, false, 'unknown target status is evaluated');
+});
+
+test('validator failure policy: tracked ECOs fail closed unless last ready for the same revision', async () => {
+  const site = await setup();
+  const outage = () => site.fail(/app GET \/rest\/api\/3\/issue\/ENG-1$/, 500);
+  let undo = outage();
+  assert.equal((await toRelease()).result, false);
+  undo();
+
+  signAll(site, 'ENG-1');
+  assert.equal((await toRelease()).result, true);
+  undo = outage();
+  assert.equal((await toRelease()).result, true, 'ready for this revision is remembered');
+  undo();
+
+  await fireUpdate(site, 'ENG-1', ['description']);
+  assert.equal((await getGateState('ENG-1')).state, 'unknown');
+  undo = outage();
+  assert.equal((await toRelease()).result, false);
+  undo();
+
+  site.addIssue({ key: 'ENG-50', summary: 'Tidy the lab', labels: [] });
+  site.fail(/app GET \/rest\/api\/3\/issue\/ENG-50/, 500);
+  assert.equal((await productionGate({ issue: { key: 'ENG-50' }, transition: { to: { id: '10001' } } })).result, true, 'untracked issues fail open');
+});
+
+test('signing an approval is logged once, attributed to the signer, by the trigger', async () => {
+  const site = await setup();
+  const task = taskFor(site, 'quality');
+  site.transition(task.key, 'Done', 'u-qa');
+  await fireUpdate(site, task.key, ['status'], 'u-qa');
+  await fireUpdate(site, task.key, ['status'], 'u-qa');
+  await gate();
+  const signed = (await ledger()).filter((e) => e.type === 'APPROVAL_COMPLETED');
+  assert.equal(signed.length, 1);
+  assert.equal(signed[0].actorAccountId, 'u-qa');
+});
+
+test('the issue panel hides what the viewer cannot see and reports the hidden counts', async () => {
+  const site = await setup();
+  site.currentUser = 'u-other';
+  site.hiddenPages.add('101');
+  site.hiddenFromUser.add('ENG-3');
+  const res = await uiResolver({ call: { functionKey: 'panel.getState', payload: {} }, context: { extension: { issue: { key: 'ENG-1' } } } }, { principal: { accountId: 'u-other' } });
+  assert.equal(res.ok, true, JSON.stringify(res.error));
+  const { analysis, viewer } = res.data;
+  assert.equal(viewer.isAuthor, false);
+  assert.ok(analysis.restricted.documents >= 1);
+  assert.ok(analysis.restricted.tickets >= 1);
+  const text = JSON.stringify(analysis);
+  assert.ok(!text.includes('SOP-ASM-014'), 'hidden page title must not leak');
+  assert.ok(!text.includes('PO-44817'), 'hidden ticket summary must not leak');
+});
+
+test('the read-only gate action writes nothing', async () => {
+  const site = await setup();
+  signAll(site, 'ENG-1');
+  const before = (await ledger()).length;
+  const res = await getEcoGateStatus({ issueKey: 'ENG-1' }, { accountId: 'u-eng' });
+  assert.equal(res.state, 'ready');
+  assert.equal((await ledger()).length, before);
+});
+
+test('autopilot creates nothing for a user who may not create work items', async () => {
+  const site = await setup({ analysis: false });
+  site.projectPermissions.set('u-other', new Set(['BROWSE_PROJECTS']));
+  site.currentUser = 'u-other';
+  await pipelineConsumer({ call: { functionKey: 'run-pipeline', payload: { body: { issueKey: 'ENG-1', accountId: 'u-other' } } }, context: {} }, {});
+  assert.equal(site.approvalsOf('ENG-1').length, 0);
+  assert.equal(site.comments.filter((c) => c.key === 'ENG-1').length, 0);
+  assert.ok((await kvList('analysis:')).length === 1);
+});
+
+test('redlines skip pages the user cannot see without leaking their titles or writing them to the ledger', async () => {
+  const site = await setup({ approvals: false });
+  const { postRedlines } = await import('../src/services/redlineService.js');
+  site.hiddenPages.add('102');
+  const res = await postRedlines({ issueKey: 'ENG-1', accountId: 'u-eng', as: 'user' });
+  assert.ok(res.posted.length >= 1);
+  assert.ok(res.skipped.every((s) => s.title === 'Restricted page'));
+  const rl = (await ledger()).find((e) => e.type === 'REDLINES_POSTED');
+  assert.ok(!JSON.stringify(rl).includes('SOP-ASM-014'));
+});
+
+test('autopilot redlines only touch pages the requesting user may edit', async () => {
+  const site = await setup({ approvals: false });
+  const { postRedlines } = await import('../src/services/redlineService.js');
+  site.readOnlyPages.add('101');
+  const res = await postRedlines({ issueKey: 'ENG-1', accountId: 'u-eng', as: 'app' });
+  assert.ok(!res.posted.some((p) => p.pageId === '101'));
+  assert.ok(res.skipped.some((s) => s.pageId === '101' && /cannot edit/.test(s.reason)));
+});
+
+test('sample data: only admins seed; reset keeps data for anything it could not delete', async () => {
+  const site = installFakeSite();
+  await saveConfig(approverConfig());
+  const { seedSample, resetSample, getSampleStatus } = await import('../src/services/seeder.js');
+  site.currentUser = 'u-other';
+  await assert.rejects(() => seedSample({ projectKey: 'ENG', spaceId: '9' }, 'u-other'), /Only Jira administrators/);
+  site.currentUser = 'u-lead';
+  const seeded = await seedSample({ projectKey: 'ENG', spaceId: '9' }, 'u-lead');
+  assert.ok(seeded.ecoKey);
+  assert.equal((await getSampleStatus('u-lead')).canManage, true);
+  site.currentUser = 'u-other';
+  assert.equal((await getSampleStatus('u-other')).canManage, false);
+  await assert.rejects(() => resetSample('u-other'), /Only Jira administrators/);
+  site.currentUser = 'u-lead';
+  await runAnalysis({ issueKey: seeded.ecoKey, accountId: 'u-lead', mode: 'user' });
+  site.fail(new RegExp(`user DELETE /rest/api/3/issue/${seeded.ecoKey}$`), 403);
+  const partial = await resetSample('u-lead');
+  assert.ok(partial.kept.issues >= 1);
+  assert.ok((await ledger(seeded.ecoKey)).length > 0, 'ledger survives a failed delete');
+  assert.equal((await getSampleStatus('u-lead')).seeded, true);
+});

@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState, createContext, useCallback, useContext } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, createContext, useCallback, useContext, cloneElement, isValidElement } from 'react';
+import { createPortal } from 'react-dom';
 import Icon from './Icon.jsx';
 import { openUrl } from '../api.js';
 
@@ -25,11 +26,12 @@ export function Button({ variant = 'default', size = 'md', icon, iconAfter, load
 }
 
 /* ───────────── Lozenge / Badge / Chip ───────────── */
-export function Lozenge({ tone = 'neutral', bold, size, children, className, icon, title }) {
+export function Lozenge({ tone = 'neutral', bold, size, children, className, icon, title, style }) {
+  const text = typeof children === 'string' ? children : undefined;
   return (
-    <span className={cx('rg-lozenge', `rg-lozenge--${tone}`, bold && 'rg-lozenge--bold', size === 'lg' && 'rg-lozenge--lg', className)} title={title}>
+    <span className={cx('rg-lozenge', `rg-lozenge--${tone}`, bold && 'rg-lozenge--bold', size === 'lg' && 'rg-lozenge--lg', className)} title={title ?? (text && text.length > 18 ? text : undefined)} style={style}>
       {icon ? <Icon name={icon} size={12} strokeWidth={2.5} /> : null}
-      {children}
+      <span className="rg-lozenge-text">{children}</span>
     </span>
   );
 }
@@ -56,7 +58,7 @@ export function Card({ title, subtitle, icon, actions, children, className, acce
     <Tag className={cx('rg-card', accent && `rg-card--accent-${accent}`, flat && 'rg-card--flat', sunken && 'rg-card--sunken', className)} style={style} {...rest}>
       {title || actions ? (
         <div className="rg-card-header">
-          <div style={{ flex: 1, minWidth: 0 }}>
+          <div className="rg-card-heading">
             {title ? (
               <h3 className="rg-card-title">
                 {icon ? <Icon name={icon} size={16} /> : null}
@@ -65,7 +67,7 @@ export function Card({ title, subtitle, icon, actions, children, className, acce
             ) : null}
             {subtitle ? <div className="rg-card-subtitle">{subtitle}</div> : null}
           </div>
-          {actions ? <div className="rg-row">{actions}</div> : null}
+          {actions ? <div className="rg-card-actions">{actions}</div> : null}
         </div>
       ) : null}
       {children}
@@ -197,17 +199,75 @@ export function Banner({ tone = 'info', icon, title, children, actions }) {
   );
 }
 
-/* ───────────── Tooltip ───────────── */
-export function Tooltip({ content, children }) {
+/* ───────────── Tooltip ─────────────
+ * The bubble is only rendered while the trigger is hovered or focused, in a portal with
+ * position: fixed, clamped to the viewport. A hidden tooltip therefore takes no layout space
+ * and can never widen the page (the old always-rendered, opacity-0 bubbles did).
+ * `focusable` makes the trigger itself a tab stop: use it when the wrapped content is not
+ * interactive, so keyboard users can reach the explanation too. The text is always exposed to
+ * assistive technology through aria-describedby. */
+export function Tooltip({ content, children, focusable = false }) {
   const id = useId();
+  const ref = useRef(null);
+  const [anchor, setAnchor] = useState(null);
+  useEffect(() => {
+    if (!anchor) return undefined;
+    const hide = () => setAnchor(null);
+    window.addEventListener('scroll', hide, true);
+    window.addEventListener('resize', hide);
+    return () => {
+      window.removeEventListener('scroll', hide, true);
+      window.removeEventListener('resize', hide);
+    };
+  }, [anchor]);
   if (!content) return children;
+  const show = () => ref.current && setAnchor(ref.current.getBoundingClientRect());
+  const hide = () => setAnchor(null);
   return (
-    <span className="rg-tip-wrap" aria-describedby={id}>
-      {children}
-      <span role="tooltip" id={id} className="rg-tip">
+    <>
+      <span
+        ref={ref}
+        className={cx('rg-tip-wrap', focusable && 'rg-tip-wrap--focusable')}
+        tabIndex={focusable ? 0 : undefined}
+        aria-describedby={id}
+        onPointerEnter={show}
+        onPointerLeave={hide}
+        onFocus={show}
+        onBlur={hide}
+        onKeyDown={(e) => e.key === 'Escape' && hide()}
+      >
+        {children}
+      </span>
+      <span id={id} hidden>
         {content}
       </span>
-    </span>
+      {anchor ? <TipBubble anchor={anchor}>{content}</TipBubble> : null}
+    </>
+  );
+}
+function TipBubble({ anchor, children }) {
+  const ref = useRef(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const vw = document.documentElement.clientWidth;
+    const vh = window.innerHeight;
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    const left = Math.max(8, Math.min(anchor.left + anchor.width / 2 - w / 2, vw - w - 8));
+    let top = anchor.top - h - 6;
+    if (top < 8) top = anchor.bottom + 6;
+    top = Math.max(8, Math.min(top, vh - h - 8));
+    el.style.left = `${left}px`;
+    el.style.top = `${top}px`;
+    el.classList.add('rg-tip--shown');
+  });
+  if (typeof document === 'undefined') return null;
+  return createPortal(
+    <span ref={ref} className="rg-tip" aria-hidden="true">
+      {children}
+    </span>,
+    document.body
   );
 }
 
@@ -264,6 +324,17 @@ export function Modal({ open, title, onClose, children, footer, wide, icon, icon
 
 /* ───────────── Form controls ───────────── */
 export function Field({ label, help, error, required, children, htmlFor, className }) {
+  const auto = useId();
+  const msgId = error || help ? `${htmlFor || auto}-msg` : undefined;
+  // Wire the help / error text to the control so screen readers announce it with the field.
+  let control = children;
+  if (msgId && htmlFor && isValidElement(children)) {
+    const prev = children.props['aria-describedby'];
+    control = cloneElement(children, {
+      'aria-describedby': prev ? `${prev} ${msgId}` : msgId,
+      'aria-invalid': error ? true : children.props['aria-invalid'],
+    });
+  }
   return (
     <div className={cx('rg-field', className)}>
       {label ? (
@@ -272,8 +343,16 @@ export function Field({ label, help, error, required, children, htmlFor, classNa
           {required ? <span className="rg-req" aria-hidden>*</span> : null}
         </label>
       ) : null}
-      {children}
-      {error ? <span className="rg-error-text">{error}</span> : help ? <span className="rg-help">{help}</span> : null}
+      {control}
+      {error ? (
+        <span id={msgId} className="rg-error-text">
+          <Icon name="alert" size={12} /> {error}
+        </span>
+      ) : help ? (
+        <span id={msgId} className="rg-help">
+          {help}
+        </span>
+      ) : null}
     </div>
   );
 }
@@ -314,14 +393,28 @@ export function Checkbox({ checked, onChange, label, help, plain, disabled, id }
 }
 export function Toggle({ checked, onChange, label, description, disabled }) {
   const id = useId();
+  const descId = `${id}-desc`;
   return (
-    <div className="rg-row" style={{ alignItems: 'flex-start', gap: 12 }}>
-      <button type="button" role="switch" id={id} aria-checked={!!checked} className="rg-toggle-track" disabled={disabled} onClick={() => onChange?.(!checked)}>
+    <div className="rg-row rg-toggle-row" style={{ alignItems: 'flex-start', gap: 12 }}>
+      <button
+        type="button"
+        role="switch"
+        id={id}
+        aria-checked={!!checked}
+        aria-describedby={description ? descId : undefined}
+        className="rg-toggle-track"
+        disabled={disabled}
+        onClick={() => onChange?.(!checked)}
+      >
         <span className="rg-sr-only">{label}</span>
       </button>
-      <label htmlFor={id} style={{ cursor: disabled ? 'not-allowed' : 'pointer' }}>
+      <label htmlFor={id} style={{ cursor: disabled ? 'not-allowed' : 'pointer', minWidth: 0 }}>
         <span className="rg-strong" style={{ fontSize: 13 }}>{label}</span>
-        {description ? <span className="rg-help" style={{ display: 'block' }}>{description}</span> : null}
+        {description ? (
+          <span id={descId} className="rg-help" style={{ display: 'block' }}>
+            {description}
+          </span>
+        ) : null}
       </label>
     </div>
   );

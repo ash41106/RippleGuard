@@ -18,6 +18,13 @@ export const DEPARTMENT_IDS = Object.freeze([
   'documentControl',
 ]);
 
+/**
+ * Status / resolution names that mean "this approval was refused", matched case-insensitively.
+ * A done-category approval whose status or resolution matches is a rejection, not a sign-off.
+ */
+export const DEFAULT_REJECTION_PATTERN =
+  "\\b(?:reject\\w*|declin\\w*|denied|deny|refus\\w*|won['’]?t\\s*(?:do|fix)|cancel+\\w*|abandon\\w*|invalid|duplicate|not\\s+approved|disapprov\\w*|fail\\w*|obsolete|withdrawn)\\b";
+
 function deepFreeze(o) {
   if (o && typeof o === 'object' && !Object.isFrozen(o)) {
     Object.freeze(o);
@@ -28,7 +35,7 @@ function deepFreeze(o) {
 
 /** Default configuration, exactly as specified in the architecture contract. Deep-frozen: use mergeConfig() to get a mutable copy. */
 export const DEFAULT_CONFIG = deepFreeze({
-  partNumberPattern: '\\b[A-Z]{1,5}-?[A-Z]?\\d{2,6}[A-Z]?(?:-[A-Z0-9]{1,4})?\\b',
+  partNumberPattern: '\\b(?:(?=[A-Z0-9./-]*?\\d\\d)[A-Z]{1,6}(?=\\d|[-.][A-Z0-9])[A-Z0-9]{0,24}(?:[-.][A-Z0-9]{1,12}){0,6}(?:/[A-Z0-9]{1,10})?|\\d{2,8}(?:-\\d{1,8}){2,5}|\\d{3,8}-\\d?[A-Z]{1,3}\\d?)(?![A-Za-z0-9_]|[-.][A-Z0-9])',
   ecoDetection: {
     labels: ['eco', 'rippleguard'],
     issueTypeNames: ['ECO', 'Engineering Change', 'Change Order', 'ECR'],
@@ -49,6 +56,15 @@ export const DEFAULT_CONFIG = deepFreeze({
   frameworks: ['ISO9001'],
   ai: { narratives: true, model: 'claude-haiku-5-5' },
   approvalLabel: 'rippleguard-approval',
+  // Gate every transition into a status of the "Done" category, not only the named gatedStatuses.
+  gateDoneCategory: true,
+  // Who may sign an approval, and what counts as a rejection. See docs/ARCHITECTURE.md section 6.
+  approvalPolicy: {
+    independentApprover: true, // the ECO reporter / creator may not sign its approvals
+    assigneeMustSign: true, // only the assignee (or a configured approver of the department) may sign
+    requireHuman: true, // app / automation accounts cannot sign
+    rejectionPattern: DEFAULT_REJECTION_PATTERN,
+  },
 });
 
 function clone(v) {
@@ -130,6 +146,13 @@ export function mergeConfig(partial) {
     .map((f) => normaliseFramework(f))
     .filter((f, i, a) => f && a.indexOf(f) === i);
   for (const k of ['gatedStatuses']) cfg[k] = cfg[k].filter((x) => typeof x === 'string' && x.trim());
+  // rejection pattern must compile (case-insensitive); otherwise fall back to the default
+  try {
+    if (!str(cfg.approvalPolicy.rejectionPattern).trim()) throw new Error('empty');
+    new RegExp(cfg.approvalPolicy.rejectionPattern, 'i');
+  } catch {
+    cfg.approvalPolicy.rejectionPattern = DEFAULT_REJECTION_PATTERN;
+  }
   return cfg;
 }
 

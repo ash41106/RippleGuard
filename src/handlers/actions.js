@@ -3,14 +3,15 @@
  * Interactive callers run asUser. Read-only tools (GET) fall back to asApp only when the user context
  * is unavailable (external MCP clients), and then return only non-sensitive data.
  */
-import { AppError, ErrorCodes, ProductError, toErrorInfo, mapLimitSettled, log, logError } from '../services/http.js';
-import * as jira from '../services/jira.js';
+import { AppError, ErrorCodes, ProductError, toErrorInfo, log, logError } from '../services/http.js';
 import { runAnalysis, simulate } from '../services/analysis.js';
 import { createApprovals, evaluateGate } from '../services/approvalsService.js';
 import { postRedlines } from '../services/redlineService.js';
 import { publishReport } from '../services/reportService.js';
-import { getHoldsForPart, listHolds, kvSet } from '../services/storage.js';
-import { normalizeIssueKey, cleanPart, unique, truncate, chunk } from '../services/util.js';
+import { redactAnalysisForViewer, visibleIssueKeys } from '../services/visibility.js';
+import { reconcileHolds } from '../services/holds.js';
+import { getAnalysis, getHoldsForPart, listHolds, kvSet } from '../services/storage.js';
+import { normalizeIssueKey, cleanPart, unique, truncate } from '../services/util.js';
 
 /* ------------------------------------------------------------- helpers */
 
@@ -99,6 +100,10 @@ function analysisSummary(a, label) {
   return bits.join(' ');
 }
 
+/**
+ * A hold as shown to a caller. When the caller can't see the controlling ECO (or there is no user context,
+ * as with external MCP clients) only what a buyer needs to act is returned.
+ */
 function holdView(h, restricted = false) {
   return {
     part: h.part,
@@ -108,41 +113,15 @@ function holdView(h, restricted = false) {
     status: h.status,
     riskScore: h.riskScore,
     riskBand: h.riskBand,
-    proposedPart: h.proposedPart,
-    pendingApprovals: h.pendingApprovals || [],
+    proposedPart: restricted ? null : h.proposedPart,
+    pendingApprovals: restricted ? [] : h.pendingApprovals || [],
     updatedAt: h.updatedAt,
+    verified: h.verified !== false,
     restricted
   };
 }
 
-/**
- * Which ECO keys can the caller see? Unknown keys count as NOT visible (their holds are returned
- * restricted), so a missing user context (external MCP client) never reveals ECO details.
- */
-async function visibleKeys(keys) {
-  const list = unique(keys.map(normalizeIssueKey).filter(Boolean));
-  const visible = new Set();
-  if (!list.length) return visible;
-  const failed = [];
-  for (const part of chunk(list, 50).slice(0, 4)) {
-    try {
-      const issues = await jira.searchJql('user', `key in (${part.join(',')})`, { fields: ['summary'], max: 50, timeoutMs: 6000 });
-      for (const i of issues) visible.add(i.key);
-    } catch (err) {
-      if (isUserContextFailure(err)) return visible;
-      // A deleted (or invisible) key makes `key in (...)` fail as a whole: check those keys one by one (bounded).
-      logError('actions.visibleKeys', err);
-      failed.push(...part);
-    }
-  }
-  if (failed.length) {
-    await mapLimitSettled(failed.slice(0, 20), 5, async (key) => {
-      const i = await jira.getIssue('user', key, ['summary']);
-      if (i?.key) visible.add(i.key);
-    });
-  }
-  return visible;
-}
+const visibleKeys = (keys) => visibleIssueKeys('user', unique(keys.map(normalizeIssueKey).filter(Boolean)));
 
 /* ------------------------------------------------------------- actions */
 
@@ -150,10 +129,13 @@ export async function checkChangeImpact(payload, context) {
   return run('check-change-impact', async () => {
     const part = cleanPart(String(payload?.partNumber || ''));
     if (!part) throw new AppError(ErrorCodes.VALIDATION, 'A valid part number is required (for example BC-X200).');
-    const direct = (await getHoldsForPart(part)).filter((h) => h.active);
+    const own = await getHoldsForPart(part);
     // Also report when the part is the *proposed* replacement on an active ECO.
-    const all = await listHolds({ activeOnly: true, max: 2000 });
-    const asProposed = all.filter((h) => cleanPart(h.proposedPart || '') === part);
+    const proposed = (await listHolds({ max: 2000 })).filter((h) => cleanPart(h.proposedPart || '') === part);
+    // Check the controlling ECOs' live status, so a missed event can't leave a stale (or missing) hold.
+    const live = await reconcileHolds([...own, ...proposed]);
+    const direct = live.slice(0, own.length).filter((h) => h.active);
+    const asProposed = live.slice(own.length).filter((h) => h.active);
     const visible = await visibleKeys([...direct, ...asProposed].map((h) => h.ecoKey));
     const view = (h) => holdView(h, !visible.has(h.ecoKey));
     const holds = direct.map(view);
@@ -179,7 +161,7 @@ export async function checkChangeImpact(payload, context) {
 export async function listActiveEcoHolds(payload, context) {
   return run('list-active-eco-holds', async () => {
     const limit = Math.max(1, Math.min(100, Number(payload?.limit) || 25));
-    const holds = (await listHolds({ activeOnly: true, max: 2000 })).sort((a, b) => (b.riskScore ?? 0) - (a.riskScore ?? 0));
+    const holds = (await reconcileHolds(await listHolds({ max: 2000 }))).filter((h) => h.active).sort((a, b) => (b.riskScore ?? 0) - (a.riskScore ?? 0));
     const visible = await visibleKeys(holds.slice(0, limit).map((h) => h.ecoKey));
     const items = holds.slice(0, limit).map((h) => holdView(h, !visible.has(h.ecoKey)));
     const parts = unique(holds.map((h) => h.part));
@@ -199,7 +181,9 @@ export async function getEcoGateStatus(payload, context) {
     let gate;
     let restricted = false;
     try {
-      gate = await evaluateGate(issueKey, { as: 'user', actorAccountId: actorOf(context, payload) });
+      // Read-only: nothing is recorded, and conflicting ECOs the caller can't see are not named.
+      const { analysis } = await redactAnalysisForViewer(await getAnalysis(issueKey), { as: 'user' });
+      gate = await evaluateGate(issueKey, { as: 'user', analysis, recordEvents: false });
     } catch (err) {
       if (!isUserContextFailure(err)) throw err;
       // External MCP client without user context: read-only app fallback, non-sensitive fields only.
@@ -208,14 +192,29 @@ export async function getEcoGateStatus(payload, context) {
       restricted = true;
     }
     if (gate.state === 'not-eco') return { issueKey, state: 'not-eco', summary: `${issueKey} is not an ECO tracked by RippleGuard.` };
-    const pending = gate.pending.map((a) =>
-      restricted ? { department: a.departmentLabel, status: a.status } : { key: a.key, department: a.departmentLabel, assignee: a.assignee?.displayName || null, status: a.status, url: a.url }
-    );
+    if (restricted) {
+      const reasons = (gate.checks || []).filter((c) => !c.ok && c.blocking !== false).map((c) => `Not satisfied: ${c.label}.`);
+      const pending = gate.pending.map((a) => ({ department: a.departmentLabel, state: a.state }));
+      const summary =
+        gate.state === 'ready'
+          ? `${issueKey} is READY for production release.`
+          : `${issueKey} is BLOCKED from release. ${reasons.join(' ')}${pending.length ? ` Outstanding: ${pending.map((p) => p.department).join(', ')}.` : ''}`;
+      return { issueKey, state: gate.state, reasons, pending, warnings: [], restricted, summary };
+    }
+    const pending = gate.pending.map((a) => ({
+      key: a.key,
+      department: a.departmentLabel,
+      assignee: a.assignee?.displayName || null,
+      status: a.status,
+      state: a.state,
+      why: a.stateReason || null,
+      url: a.url
+    }));
     const summary =
       gate.state === 'ready'
-        ? `${issueKey} is READY for production release: all RippleGuard approvals are done.${gate.warnings.length ? ` Note: ${gate.warnings.join(' ')}` : ''}`
+        ? `${issueKey} is READY for production release: every required approval of the current revision is signed.${gate.warnings.length ? ` Note: ${gate.warnings.join(' ')}` : ''}`
         : `${issueKey} is BLOCKED from release. ${gate.reasons.join(' ')}${gate.warnings.length ? ` Warnings: ${gate.warnings.join(' ')}` : ''}`;
-    return { issueKey, state: gate.state, reasons: restricted ? gate.reasons.map((r) => r.replace(/assignee: [^,]+, /, '')) : gate.reasons, pending, warnings: gate.warnings, restricted, summary };
+    return { issueKey, state: gate.state, reasons: gate.reasons, changes: gate.changes, pending, warnings: gate.warnings, restricted, summary };
   });
 }
 
@@ -259,9 +258,9 @@ export async function createEcoApprovals(payload, context) {
   return run('create-eco-approvals', async () => {
     const issueKey = resolveIssueKey(payload);
     const res = await createApprovals({ issueKey, accountId: actorOf(context, payload), as: 'user' });
-    const fmt = (a) => ({ key: a.key, department: a.departmentLabel, assignee: a.assignee?.displayName || null, status: a.status, url: a.url });
-    const summary = `${res.created.length} approval(s) created${res.created.length ? `: ${res.created.map((a) => `${a.departmentLabel} ${a.key}${a.assignee?.displayName ? ` → ${a.assignee.displayName}` : ''}`).join(', ')}` : ''}; ${res.existing.length} already existed. Gate: ${res.gate.state.toUpperCase()}.${res.warnings.length ? ` Warnings: ${res.warnings.join(' ')}` : ''}`;
-    return { issueKey, created: res.created.map(fmt), existing: res.existing.map(fmt), gate: { state: res.gate.state, reasons: res.gate.reasons }, warnings: res.warnings, summary };
+    const fmt = (a) => ({ key: a.key, department: a.departmentLabel, assignee: a.assignee?.displayName || null, status: a.status, state: a.state, url: a.url });
+    const summary = `${res.created.length} approval(s) created${res.created.length ? `: ${res.created.map((a) => `${a.departmentLabel} ${a.key}${a.assignee?.displayName ? ` → ${a.assignee.displayName}` : ''}`).join(', ')}` : ''}; ${res.existing.length} already existed${res.superseded.length ? `; ${res.superseded.length} approval(s) of an earlier revision superseded` : ''}. Gate: ${res.gate.state.toUpperCase()}.${res.warnings.length ? ` Warnings: ${res.warnings.join(' ')}` : ''}`;
+    return { issueKey, created: res.created.map(fmt), existing: res.existing.map(fmt), superseded: res.superseded.map(fmt), gate: { state: res.gate.state, reasons: res.gate.reasons }, warnings: res.warnings, summary };
   });
 }
 

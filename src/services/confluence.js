@@ -136,17 +136,19 @@ export async function getSpace(as, id) {
   return { id: String(s.id), key: s.key, name: s.name, type: s.type };
 }
 
-/** asApp: can `accountId` read page `id`? Errors count as "no". */
-export async function canUserReadPage(accountId, id) {
+/** asApp: may `accountId` perform `operation` ('read' | 'update') on page `id`? Errors count as "no". */
+export async function canUserAccessPage(accountId, id, operation = 'read') {
   if (!accountId) return false;
   try {
     const res = await post('app', route`/wiki/rest/api/content/${id}/permission/check`, {
       subject: { type: 'user', identifier: accountId },
-      operation: 'read'
+      operation
     });
     return !!res?.hasPermission;
   } catch (err) {
-    logError('confluence.permissionCheck', err, { pageId: id });
+    logError('confluence.permissionCheck', err, { pageId: id, operation });
     return false;
   }
 }
+
+export const canUserReadPage = (accountId, id) => canUserAccessPage(accountId, id, 'read');

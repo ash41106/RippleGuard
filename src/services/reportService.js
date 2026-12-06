@@ -6,6 +6,7 @@ import { AppError, ErrorCodes, log, logError } from './http.js';
 import * as jira from './jira.js';
 import * as confluence from './confluence.js';
 import { listApprovals } from './approvalsService.js';
+import { redactAnalysisForViewer } from './visibility.js';
 import { getConfig, getAnalysis, getLedgerWithVerification, appendLedgerSafe, addReport } from './storage.js';
 import { stamp } from './util.js';
 
@@ -54,7 +55,12 @@ export async function publishReport({ issueKey, accountId = null, spaceId = null
     if (confluence.isUnavailable(err)) throw new AppError(ErrorCodes.PRODUCT_UNAVAILABLE, 'Confluence is not available, or you cannot access the chosen space.');
     throw err;
   }
-  const built = await buildAuditReport({ analysis, ledger: events, verification, approvals, siteUrl });
+  // The report is readable by whoever can open the page: include only what the publisher can see.
+  const { analysis: shown, restricted } = await redactAnalysisForViewer(analysis, { as });
+  if (restricted) {
+    shown.warnings = [...(shown.warnings || []), `${restricted.documents + restricted.tickets + restricted.conflicts} item(s) were withheld from this report because the publisher cannot view them.`];
+  }
+  const built = await buildAuditReport({ analysis: shown, ledger: events, verification, approvals, siteUrl });
   const title = `ECO Audit Report — ${issueKey} — ${stamp()}`;
   const page = await confluence.createPageUnique(as, { spaceId: targetSpace, title, storage: built.storageBody });
 

@@ -11,7 +11,8 @@ import Icon from '../shared/components/Icon.jsx';
 import { Banner, Button, Card, EmptyState, ErrorState, Lozenge, Modal, Skeleton, TabPanel, Tabs, useToast, Chip, RippleArt } from '../shared/components/ui.jsx';
 import { GateBadge, LogoMark, DOC_KIND_LABEL } from '../shared/components/domain.jsx';
 import { ProgressRing } from '../shared/components/viz.jsx';
-import { RadarTab, RiskTab, ApprovalsTab, DispositionTab, ComplianceTab, NeedsAnalysis } from './tabs.jsx';
+import { RadarTab, RiskTab, DispositionTab, ComplianceTab, NeedsAnalysis } from './tabs.jsx';
+import ApprovalsTab, { summarizeApprovals } from './ApprovalsTab.jsx';
 import ProfileTab, { inferProfileFromSummary } from './ProfileTab.jsx';
 
 export default function App() {
@@ -88,18 +89,24 @@ export default function App() {
     setBusy('approvals');
     try {
       const res = await invoke('panel.createApprovals');
-      const merged = [...(res.existing || []), ...(res.created || [])];
-      const seen = new Set();
-      const approvals = merged.filter((a) => (seen.has(a.key) ? false : seen.add(a.key)));
+      // v2: the gate carries every approval (current and stale); v1: merge existing + created.
+      let approvals;
+      if (Array.isArray(res.gate?.approvals)) approvals = res.gate.approvals;
+      else {
+        const merged = [...(res.existing || []), ...(res.created || [])];
+        const seen = new Set();
+        approvals = merged.filter((a) => (seen.has(a.key) ? false : seen.add(a.key)));
+      }
       setData((d) => ({ ...d, approvals, gate: res.gate || d.gate }));
       if (res.created?.length) {
         toast.push({
           title: `${res.created.length} approval sub-task${res.created.length === 1 ? '' : 's'} created`,
-          body: 'Approvers have been assigned. The release gate stays closed until all are done.',
+          body: 'Approvers have been assigned. The release gate stays closed until every required department has approved.',
           links: res.created.map((a) => ({ label: `${a.key} ${a.departmentLabel}`, url: a.url || `/browse/${a.key}` })),
         });
       } else {
-        toast.push({ tone: 'warning', title: 'Approvals already exist', body: `${approvals.length} existing approval sub-tasks were reused; nothing new was created.` });
+        const n = res.existing?.length ?? approvals.length;
+        toast.push({ tone: 'warning', title: 'Approvals already exist', body: `${n} existing approval sub-task${n === 1 ? ' was' : 's were'} reused; nothing new was created.` });
       }
       setTab('approvals');
       afterAction();
@@ -156,6 +163,7 @@ export default function App() {
       } else {
         setNeedsRerun(!!data?.analysis);
         toast.push({ title: 'ECO profile saved', body: data?.analysis ? 'Re-run the impact analysis to update the radar.' : 'Run the impact analysis to map the blast radius.' });
+        load(true); // the gate re-evaluates the revision: picks up gate.changes
         if (ledger) loadLedger();
       }
       return true;
@@ -179,7 +187,9 @@ export default function App() {
     );
   if (!data) return null;
 
-  const { analysis, gate, profile, approvals = [], capabilities = {} } = data;
+  const { analysis, gate, profile, capabilities = {} } = data;
+  // v2 gates list every approval (current and stale); v1 only returned data.approvals.
+  const approvals = Array.isArray(gate?.approvals) ? gate.approvals : data.approvals || [];
   const issueKey = data.issueKey || profile?.ecoKey || '';
   const summary = profile?.title || data.issueSummary || '';
 
@@ -197,17 +207,21 @@ export default function App() {
   }
 
   const gateState = analysis ? gate?.state : null;
-  const pendingCount = approvals.filter((a) => !a.done).length;
+  const appr = summarizeApprovals(analysis, gate, approvals);
+  const changes = analysis ? appr.changes : [];
+  const pendingCount = analysis ? appr.attention : 0;
   const compliancePending = analysis?.compliance?.filter((c) => c.status !== 'met').length || 0;
   const docs = analysis?.impacts?.documents || [];
   const redlineDocs = docs.filter((d) => ['sop', 'work-instruction', 'test-procedure', 'bom'].includes(d.docKind));
+  const config = { ...(data.config || {}) };
+  const createTitle = !analysis ? 'Run the impact analysis first' : changes.length ? 'Re-run the analysis first: the ECO changed after it was analysed' : undefined;
 
   const tabs = [
     { id: 'radar', label: 'Radar', icon: 'radar' },
-    { id: 'risk', label: 'Risk', icon: 'risk', badge: analysis?.risk?.score ?? null },
-    { id: 'approvals', label: 'Approvals & Gate', icon: 'approvals', badge: pendingCount || null, badgeTone: pendingCount ? 'danger' : undefined },
+    { id: 'risk', label: 'Risk', icon: 'risk', badge: analysis?.risk?.score ?? null, badgeLabel: analysis?.risk ? `risk score ${analysis.risk.score}` : undefined },
+    { id: 'approvals', label: 'Approvals & Gate', icon: 'approvals', badge: pendingCount || null, badgeTone: pendingCount ? 'danger' : undefined, badgeLabel: pendingCount ? `${pendingCount} approval${pendingCount === 1 ? '' : 's'} outstanding` : undefined },
     { id: 'disposition', label: 'Disposition', icon: 'box' },
-    { id: 'compliance', label: 'Compliance & Audit', icon: 'shield', badge: compliancePending || null },
+    { id: 'compliance', label: 'Compliance & Audit', icon: 'shield', badge: compliancePending || null, badgeLabel: compliancePending ? `${compliancePending} clause${compliancePending === 1 ? '' : 's'} pending` : undefined },
     { id: 'profile', label: 'ECO Profile', icon: 'edit' },
   ];
 
@@ -231,11 +245,11 @@ export default function App() {
             {analysis ? 'Re-run analysis' : 'Run impact analysis'}
           </Button>
           <Button
-            variant={analysis && !approvals.length ? 'primary' : 'default'}
+            variant={analysis && appr.missing.length && !changes.length ? 'primary' : 'default'}
             icon="users"
             loading={busy === 'approvals'}
-            disabled={!analysis || (!!busy && busy !== 'approvals')}
-            title={!analysis ? 'Run the impact analysis first' : undefined}
+            disabled={!analysis || changes.length > 0 || (!!busy && busy !== 'approvals')}
+            title={createTitle}
             onClick={createApprovals}
           >
             Create approvals
@@ -261,10 +275,29 @@ export default function App() {
         </div>
       </header>
 
-      {needsRerun && analysis ? (
+      {analysis && (changes.length || needsRerun) && tab !== 'approvals' ? (
         <div style={{ marginBottom: 12 }}>
-          <Banner tone="info" title="Profile changed since the last analysis" actions={<Button size="sm" variant="primary" icon="refresh" loading={busy === 'analyze'} onClick={runAnalysis}>Re-run now</Button>}>
-            The radar, risk and approvals below still reflect the previous profile.
+          <Banner
+            tone="warning"
+            icon="edit"
+            title={changes.length ? 'This ECO changed after it was analysed' : 'Profile changed since the last analysis'}
+            actions={
+              <Button size="sm" variant="primary" icon="refresh" loading={busy === 'analyze'} disabled={!!busy && busy !== 'analyze'} onClick={runAnalysis}>
+                Re-run analysis
+              </Button>
+            }
+          >
+            {changes.length ? (
+              <span className="rg-break">
+                {changes
+                  .slice(0, 3)
+                  .map((c) => `${c.label || c.field}: ${c.from ?? 'not set'} → ${c.to ?? 'not set'}`)
+                  .join(' · ')}
+                {changes.length > 3 ? ` · +${changes.length - 3} more` : ''}. The release gate stays closed until the analysis is re-run and the new revision is approved.
+              </span>
+            ) : (
+              'The radar, risk and approvals below still reflect the previous profile.'
+            )}
           </Banner>
         </div>
       ) : null}
@@ -276,7 +309,16 @@ export default function App() {
         ) : tab === 'profile' ? (
           <ProfileTab profile={profile} frameworks={data.config?.frameworks} saving={busy === 'save'} onSave={saveProfile} hasAnalysis={!!analysis} />
         ) : tab === 'compliance' ? (
-          <ComplianceTab analysis={analysis} ledger={ledger} ledgerLoading={ledgerLoading} onRefreshLedger={loadLedger} onRun={runAnalysis} busy={busy} />
+          <ComplianceTab
+            analysis={analysis}
+            ledger={ledger}
+            ledgerLoading={ledgerLoading}
+            onRefreshLedger={loadLedger}
+            onRun={runAnalysis}
+            busy={busy}
+            ledgerSummary={data.ledgerSummary}
+            approvals={approvals}
+          />
         ) : !analysis ? (
           tab === 'radar' ? (
             <AnalyzeHero issueKey={issueKey} profile={profile} busy={busy} onRun={runAnalysis} onEdit={() => setTab('profile')} />
@@ -288,7 +330,7 @@ export default function App() {
         ) : tab === 'risk' ? (
           <RiskTab analysis={analysis} />
         ) : tab === 'approvals' ? (
-          <ApprovalsTab analysis={analysis} approvals={approvals} gate={gate} busy={busy} onCreate={createApprovals} gatedStatuses={data.config?.gatedStatuses} />
+          <ApprovalsTab analysis={analysis} approvals={approvals} gate={gate} busy={busy} onCreate={createApprovals} onRerun={runAnalysis} config={config} viewer={data.viewer} />
         ) : tab === 'disposition' ? (
           <DispositionTab analysis={analysis} />
         ) : null}

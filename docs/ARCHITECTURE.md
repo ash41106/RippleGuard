@@ -133,7 +133,9 @@ Stored in KVS as `analysis:{ecoKey}`. Simulations are not stored.
   graph: { nodes: [{ id, type: 'eco'|'part'|'document'|'ticket'|'approver'|'conflict', label, sublabel, color: 'red'|'yellow'|'blue'|'purple'|'gray'|'green', url|null, severity: 0-1, meta: {} }],
            edges: [{ source, target, label }] },
   sources: { teamworkGraph: { status: 'ok'|'empty'|'error'|'skipped', count, detail }, cql: { count }, jql: { count }, jsm: { count } },
-  warnings: string[]
+  warnings: string[],
+  revision: { id, number, snapshot, fingerprint },   // see section 6 (revisions)
+  restricted: { documents, tickets, conflicts } | null   // only in viewer-redacted copies (section 6c)
 }
 ```
 **Graph node colours:**
@@ -161,6 +163,12 @@ Event types:
 - `REPORT_PUBLISHED`
 - `PROFILE_UPDATED`
 - `SIMULATION_CONVERTED`
+- `APPROVAL_REJECTED`
+- `APPROVALS_SUPERSEDED`
+- `ECO_RELEASED`
+- `ECO_REOPENED`
+
+`APPROVAL_COMPLETED` / `APPROVAL_REJECTED` name the signer as the actor and are written once per decision (marker `approvaldecision:{KEY}:{task|state|signedAt}`).
 
 `hash = sha256(prevHash + canonicalJSON({ecoKey,seq,ts,type,actorAccountId,summary,data}))`. The genesis `prevHash` is `'0'.repeat(64)`.
 
@@ -190,7 +198,14 @@ KVS key `config`, merged over `DEFAULT_CONFIG`.
   },
   frameworks: ['ISO9001'],
   ai: { narratives: true, model: 'claude-haiku-5-5' },
-  approvalLabel: 'rippleguard-approval'
+  approvalLabel: 'rippleguard-approval',
+  gateDoneCategory: true,           // gate every transition into a Done-category status
+  approvalPolicy: {
+    independentApprover: true,      // the ECO reporter / creator may not sign
+    assigneeMustSign: true,         // only the assignee or a configured approver of the department may sign
+    requireHuman: true,             // app / automation accounts cannot sign
+    rejectionPattern: '…'           // regex (case-insensitive) for rejection statuses / resolutions
+  }
 }
 ```
 `approvers` is a list of `{ accountId, displayName }`.
@@ -229,14 +244,14 @@ Every resolver returns `{ ok: true, data }` or `{ ok: false, error: { code, mess
 
 | name | payload | data |
 |---|---|---|
-| `panel.getState` | `{}` (issue from context) | `{ issueKey, isEco, profile, analysis, gate, approvals, ledgerSummary, config: { frameworks, departments }, capabilities: { confluence, jsm, llm, teamworkGraph } }` |
-| `panel.saveProfile` | `{ profile }` | `{ profile }` |
+| `panel.getState` | `{}` (issue from context) | `{ issueKey, isEco, profile, analysis (viewer-redacted, section 6c), gate, approvals, ledgerSummary: { count, valid, headHash, brokenAt, lastEvent, anchor: { seq, hash, ts } | null, reason }, viewer: { accountId, isAuthor }, config: { frameworks, departments, gatedStatuses, gateDoneCategory, approvalPolicy }, capabilities: { confluence, jsm, llm, teamworkGraph } }` |
+| `panel.saveProfile` | `{ profile }` | `{ profile, analysisStale }` |
 | `panel.runAnalysis` | `{}` | `{ analysis, gate }` |
-| `panel.createApprovals` | `{}` | `{ created: Approval[], existing: Approval[], gate }` |
-| `panel.postRedlines` | `{ pageIds?: string[] }` | `{ posted: [{ pageId, title, url, commentId, changes }], skipped: [{ pageId, title, reason }] }` |
+| `panel.createApprovals` | `{}` | `{ created: Approval[], existing: Approval[], superseded: Approval[], gate, warnings }`; refuses when the ECO changed since the analysis |
+| `panel.postRedlines` | `{ pageIds?: string[] }` | `{ posted: [{ pageId, title, url, commentId, changes }], skipped: [{ pageId, title, reason }] }`; pages the user can't see are skipped with title `Restricted page` |
 | `panel.publishReport` | `{ spaceId? }` | `{ pageId, url, title }` |
 | `panel.getLedger` | `{}` | `{ events, verification }` |
-| `page.getDashboard` | `{}` | `{ ecos: [{ key, url, summary, status, riskScore, riskBand, pendingApprovals, gate: 'blocked'|'ready'|'unknown', updatedAt, parts }], holds: Hold[], stats: { activeEcos, blocked, avgRisk, partsOnHold } }` |
+| `page.getDashboard` | `{}` | `{ ecos: [{ key, url, summary, status, riskScore, riskBand, pendingApprovals, gate: 'blocked'|'ready'|'unknown', released, updatedAt, parts }], holds: Hold[] (reconciled), stats: { activeEcos, blocked, avgRisk, partsOnHold } }`. `gate` is the last recorded evaluation (kept current by the trigger), evaluated live for a few ECOs without one |
 | `page.simulate` | `{ currentPart, proposedPart, description, productLine, changeType, fff, interchangeable, safetyCritical, regulated }` | `Analysis` (mode `'simulation'`) |
 | `page.convertToEco` | `{ simulation, projectKey, issueTypeId }` | `{ issueKey, url }` |
 | `page.getProjects` | `{}` | `[{ id, key, name, issueTypes: [{ id, name, subtask }] }]` |
@@ -245,39 +260,102 @@ Every resolver returns `{ ok: true, data }` or `{ ok: false, error: { code, mess
 | `page.getConfig` | `{}` | `{ config, isAdmin }` |
 | `page.saveConfig` | `{ config }` | `{ config }` (Jira admins only) |
 | `page.searchUsers` | `{ query }` | `[{ accountId, displayName, avatarUrl }]` |
-| `page.seedSample` | `{ projectKey, spaceId, serviceDeskId? }` | `{ created: { pages, tickets, ecos }, ecoKey, ecoUrl }` |
-| `page.resetSample` | `{}` | `{ deleted: { pages, issues } }` |
-| `page.getSampleStatus` | `{}` | `{ seeded, manifest }` |
+| `page.seedSample` | `{ projectKey, spaceId, serviceDeskId? }` | `{ created: { pages, tickets, ecos }, ecoKey, ecoUrl, warnings }`. Jira admins only (`FORBIDDEN` otherwise) |
+| `page.resetSample` | `{}` | `{ deleted: { pages, issues }, kept: { pages, issues }, warnings }`. Jira admins or the user who seeded. RippleGuard data for an issue is removed only once the issue itself is deleted |
+| `page.getSampleStatus` | `{}` | `{ seeded, manifest, canManage, isAdmin }` |
 | `page.getLedger` | `{ ecoKey }` | `{ events, verification }` |
 | `page.diagnostics` | `{}` | `{ jira, confluence, jsm, teamworkGraph, llm, storage }`, each `{ status: 'ok'|'warn'|'error', detail }` |
 
-**Approval** = `{ key, url, department, departmentLabel, assignee: { accountId, displayName } | null, status, done: boolean }`
+**Approval**
+```js
+{
+  key, id, url, department, departmentLabel,
+  assignee: { accountId, displayName } | null,
+  status, statusCategory: 'new'|'indeterminate'|'done', resolution: string | null,
+  done: boolean,                 // status category is Done. NOT the same as approved.
+  revision: string | null,       // ECO revision id the approval was created for (creation record)
+  current: boolean,              // bound to the ECO's current revision and not superseded
+  superseded: boolean,
+  genuine: boolean,              // RippleGuard created it (has a creation record)
+  state: 'pending'|'approved'|'rejected'|'invalid'|'stale',
+  stateReason: string | null,    // why it is rejected / invalid / stale
+  signedBy: { accountId, displayName, accountType } | null,  // who moved it into its done status
+  signedAt: string | null,
+  linked: boolean                // linked fallback task instead of a sub-task
+}
+```
 
-**Gate** = `{ state: 'ready'|'blocked'|'not-eco', reasons: string[], pending: Approval[] }`
+**Gate**
+```js
+{
+  state: 'ready'|'blocked'|'not-eco',
+  reasons: string[],             // every blocking reason, one sentence each
+  warnings: string[],            // non-blocking (conflicting ECOs, superseded tasks still open)
+  pending: Approval[],           // current-revision approvals that are not approved (pending, rejected, invalid)
+  approvals: Approval[],         // all approvals, including stale ones (UI groups by `current`)
+  revision: { id, number } | null,          // analysed revision
+  changes: [{ field, label, from, to }],    // ECO edits since the analysed revision; non-empty blocks
+  checks: [{ id, label, ok, detail, blocking? }], // analysis, revision, approvals, independence, conflicts (blocking: false)
+  currentRevision: { id }, conflictCount: number  // service-level extras (not sent to the panel)
+}
+```
 
 ## 6. Approval sub-tasks and the gate
+**Trust model.** Labels are only hints: anyone who can edit an issue can copy them. RippleGuard records every approval it creates in KVS (`approvalidx:{issueId}` = `{ ecoKey, key, department, revision, superseded }`, plus `approvalIds` on `eco:{KEY}`). Only recorded tasks count, and the record, not the labels, says which ECO, department and revision a task belongs to. A task that merely carries the labels is listed as `invalid` and ignored. Task status is re-read with the bulk-fetch API (never trusted from the search index). A recorded task that exists but can't be read blocks.
+
 **Sub-task fields**
-- Summary: `[RippleGuard] {Department} approval: {ECOKEY}`.
-- Labels: `rippleguard-approval` and `rg-dept-{deptId}`.
-- Assignee: the selected approver.
+- Summary: `[RippleGuard] {Department} approval: {ECOKEY}` (`… (rev {n})` from revision 2 on).
+- Labels: `rippleguard-approval`, `rg-dept-{deptId}` and `rg-rev-{revisionId}`. Superseded tasks also get `rg-superseded`.
+- Assignee: the selected approver. Routing never picks the ECO's reporter when `approvalPolicy.independentApprover` is on.
 - Description (ADF): the reason, a checklist, and a link back to the ECO.
 - If the project has no sub-task issue type, fall back to a Task linked with "relates to" (or "Blocks"), carrying the same labels.
 
-**The validator blocks a transition when all of these hold:**
-1. The target status name is in `config.gatedStatuses` (case-insensitive).
-2. The issue is an ECO: detected, or it has a stored analysis.
-3. At least one of these is true:
-   - there is no analysis and `requireAnalysisBeforeRelease` is set;
-   - any RippleGuard approval sub-task or linked approval task is not done;
-   - an active conflicting ECO exists. This is a warning only and does not block.
+**Revisions.** `changeRevision(profile)` (`src/domain/fingerprint.js`) hashes everything in the profile that drives classification, routing, risk and disposition: parts, change type, form/fit/function, interchangeability, safety, regulation, frameworks and effectivity type. Wording, title and inventory counts are excluded. Each analysis stores `analysis.revision = { id, number, snapshot, fingerprint }`, computed from the profile *as stored or inferred*, before any AI fill-in, so that the gate can recompute it deterministically. Approvals are bound to the revision they were created for. Editing the ECO afterwards changes the revision, so earlier sign-offs become `stale`; `createApprovals` then creates fresh approvals for the new revision and labels the old ones `rg-superseded`.
 
-The error message lists each pending department and its assignee.
+**Approval states** (`assessApproval`, `src/domain/approvalPolicy.js`), in order of precedence:
+1. `stale`: superseded, or bound to another revision.
+2. `pending`: not in a done-category status.
+3. `rejected`: the status or resolution name matches `approvalPolicy.rejectionPattern` (Rejected, Declined, Won't Do, Cancelled, Duplicate…).
+4. `invalid`: the sign-off is not acceptable. The signer is the person who moved the task into its done status, read from the issue changelog. It is invalid when the signer can't be determined, is an app or automation account (`requireHuman`), is the ECO's reporter or creator (`independentApprover`), or is neither the assignee nor a configured approver of the department (`assigneeMustSign`).
+5. `approved`.
 
-## 7. Autopilot ("assign to @RippleGuard")
-1. The trigger fires on issue created or updated.
-2. If the issue is an ECO and the `rippleguard` label was *just added* (updated event, changelog item `labels`) or the issue was created with it, the trigger pushes `{ issueKey, accountId }` to the `rippleguard-pipeline` queue.
-3. The consumer runs `runAnalysis`, then `createApprovals`, then `postRedlines`, then posts an ADF summary comment on the ECO. It does this as the app, filtering by the initiating user's permissions.
-4. Loop safety: ignore sub-tasks carrying `rippleguard-approval`, and ignore events whose actor is the app.
+**The validator gates a transition when:**
+1. The target status is in `config.gatedStatuses` (case-insensitive), or it is in the Done category and `gateDoneCategory` is on. If the target status can't be read, the gate is evaluated anyway.
+2. The issue is an ECO: detected, or it has a stored analysis or profile.
+
+**A gated transition is blocked when any of these hold:**
+- there is no analysis and `requireAnalysisBeforeRelease` is set;
+- the ECO changed since the analysed revision (`gate.changes` lists the fields);
+- a required department has no approval for the current revision;
+- an approval of the current revision is pending, rejected or invalid;
+- an active conflicting ECO exists. This is a warning only and does not block.
+
+**Failure policy.** An unexpected error or timeout fails *open* for issues RippleGuard doesn't track. For a tracked ECO it fails *closed*, unless the last stored gate evaluation (`gatestate:{KEY}`) was `ready` for the same revision.
+
+The error message lists each blocking reason.
+
+## 6a. Holds lifecycle
+- `runAnalysis` writes `hold:{PART}:{KEY}` for the current and additional parts. It also writes `eco:{KEY}` = `{ ecoId, parts, revisionId, revisionNumber, revisions, approvalIds, active, statusCategory }`, a small index the trigger reads. Parts removed from the ECO get `inactiveReason: 'removed'`.
+- **Release.** When the ECO moves into a Done-category status (including cancellation), the trigger sets `active: false, inactiveReason: 'released'` and logs `ECO_RELEASED` once. Reopening reactivates the hold and logs `ECO_REOPENED`. Deleting the ECO releases its holds (`inactiveReason: 'deleted'`).
+- **Reconciliation.** Every hold read path (`check-change-impact`, `list-active-eco-holds`, `page.getDashboard`) re-checks the live status of the controlling ECOs as the app and persists any transition, so a missed event can't leave a stale hold. Fail safe: when an ECO's status can't be established (error, or the app can't see it) its hold is kept as stored and returned with `verified: false`.
+
+## 6b. Ledger integrity
+- **Atomic append.** An event row is written with `keyPolicy: 'FAIL_IF_EXISTS'`. On a conflict the writer reads the occupying event, chains from it and retries, so concurrent writers never overwrite each other.
+- **Anchor.** After each append, the app writes the ECO's Jira issue property `rippleguard-ledger` = `{ seq, hash, ts }`; it only ever moves forward. Verification fails ("truncated or rewritten") when the anchored `(seq, hash)` is missing from the stored chain or differs from it.
+
+## 6c. Viewer redaction
+A stored analysis was gathered with the permissions of whoever ran it. `panel.getState` and `publishReport` therefore re-check, as the current user, which documents, tickets and conflicting ECOs that user can see; on error they fail closed. Hidden items are removed. The graph, people and narrative are rebuilt from what remains, and `analysis.restricted = { documents, tickets, conflicts }` reports the hidden counts. The risk score is kept and still includes the hidden items.
+
+## 7. Product events and autopilot
+The trigger (issue created / updated / deleted, `ignoreSelf`) first keeps RippleGuard current:
+- an approval task changes → the ECO's gate is re-evaluated as the app, and new decisions are logged with their signer;
+- a tracked ECO changes status → holds are released or reactivated (section 6a);
+- a tracked ECO's summary, description, labels or type change → a cached `ready` gate state is invalidated;
+- an issue is deleted → its holds are released (an approval: the ECO is re-evaluated).
+
+**Autopilot ("assign to @RippleGuard").** If the issue is an ECO and the `rippleguard` label was *just added* (or it was created with it), the trigger pushes `{ issueKey, accountId }` to the `rippleguard-pipeline` queue. The consumer runs `runAnalysis`, then `createApprovals` (only if the initiating user may create work items), then `postRedlines` (only pages they may edit), then posts a summary comment (only if they may comment). It runs as the app, filtered to the initiating user's permissions; the comment states counts rather than titles, because everyone who can see the ECO can read it.
+
+Loop safety: self-generated events are filtered out, approval sub-tasks never trigger the autopilot, and events whose actor is the app are ignored.
 
 ## 8. UI design language
 - Atlassian Design System look, using CSS variables `var(--ds-*)` with fallbacks.

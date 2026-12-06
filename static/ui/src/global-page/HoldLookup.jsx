@@ -3,7 +3,7 @@ import Icon from '../shared/components/Icon.jsx';
 import { Banner, Button, Card, Chip, ErrorState, ExtLink, Field, Lozenge, Skeleton, TextInput, timeAgo } from '../shared/components/ui.jsx';
 import { RiskBadge } from '../shared/components/domain.jsx';
 import { bandColor } from '../shared/components/viz.jsx';
-import { PageHead } from './common.jsx';
+import { HoldStateLozenge, PageHead, inactiveLine, isActiveHold } from './common.jsx';
 
 // Same normalisation as the backend's hold keys (hold:{PARTNORM}:{ecoKey}).
 const norm = (p) => (p || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '_');
@@ -11,9 +11,12 @@ const norm = (p) => (p || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '_');
 export default function HoldLookup({ dash, reload }) {
   const [text, setText] = useState('');
   const [query, setQuery] = useState(null);
-  const holds = useMemo(() => (dash.data?.holds || []).filter((h) => h.active !== false), [dash.data]);
+  const all = dash.data?.holds || [];
+  // Only active holds put a part "on hold"; released / deleted / part-removed ones are history (§6a).
+  const holds = useMemo(() => all.filter(isActiveHold), [all]);
   const parts = [...new Set(holds.map((h) => h.part))];
   const results = query ? holds.filter((h) => norm(h.part) === norm(query)) : [];
+  const history = query ? all.filter((h) => !isActiveHold(h) && norm(h.part) === norm(query)) : [];
 
   const check = (e, value) => {
     e?.preventDefault();
@@ -68,7 +71,8 @@ export default function HoldLookup({ dash, reload }) {
                       <ExtLink href={h.ecoUrl} className="rg-strong">
                         {h.ecoKey}
                       </ExtLink>
-                      <Lozenge>{h.status}</Lozenge>
+                      <HoldStateLozenge hold={h} />
+                      {h.status ? <Lozenge>{h.status}</Lozenge> : null}
                     </div>
                     <div style={{ marginTop: 4 }}>{h.ecoSummary}</div>
                     <div className="rg-row-wrap" style={{ gap: 6, marginTop: 10 }}>
@@ -104,9 +108,29 @@ export default function HoldLookup({ dash, reload }) {
           </div>
         ) : (
           <Banner tone="success" icon="check" title={`${query} is clear`}>
-            No active ECO holds on this part. Holds appear here as soon as an ECO that changes the part is analyzed.
+            No active ECO holds on this part.{' '}
+            {history.length ? 'Earlier holds were lifted; see the history below.' : 'Holds appear here as soon as an ECO that changes the part is analyzed.'}
           </Banner>
         )
+      ) : null}
+
+      {query && history.length && !dash.error ? (
+        <Card title={`Hold history for ${query}`} icon="history" flat>
+          <ul className="rg-released-list" aria-label={`Inactive holds on ${query}`}>
+            {history.map((h) => (
+                <li key={`${h.ecoKey}-${h.part}`}>
+                  <HoldStateLozenge hold={h} />
+                  <ExtLink href={h.ecoUrl} className="rg-strong">
+                    {h.ecoKey}
+                  </ExtLink>
+                  <span className="rg-ellipsis rg-subtle" title={h.ecoSummary}>
+                    {h.ecoSummary}
+                  </span>
+                  <span className="rg-small rg-muted">{inactiveLine(h)}</span>
+                </li>
+            ))}
+          </ul>
+        </Card>
       ) : null}
 
       <Card flat sunken title="For developers & agents" icon="rovo">

@@ -19,7 +19,7 @@ export const STANDARD_PREFIXES = Object.freeze([
 export const NON_PART_PREFIXES = Object.freeze([
   'SOP', 'WI', 'DOC', 'ECO', 'ECR', 'ECN', 'DCN', 'NCR', 'CAPA', 'RFC', 'CVE', 'REV', 'PO', 'PR', 'SN', 'LOT',
   'IP', 'FY', 'CW', 'KW', 'WK', 'Q', 'H', 'PPAP', 'FAI', 'APQP', 'FMEA', 'PFMEA', 'DFMEA', 'TP', 'HTTP', 'UTF',
-  'SHA', 'MD', 'COVID',
+  'SHA', 'MD', 'COVID', 'USB', 'RS', 'XP', 'CAN', 'I2C', 'SPI', 'GPIO', 'WIFI', 'BT', 'LTE', 'IEEE', 'RFID', 'NFC', 'PCIE', 'SATA', 'DDR', 'LPDDR', 'HDMI',
 ]);
 
 /** Canonical safety signal labels, in reporting order. */

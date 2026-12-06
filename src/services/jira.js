@@ -1,7 +1,7 @@
 /**
  * Jira Platform REST v3 repository. Every function takes `as` ('user' | 'app') first.
  */
-import { request, route, ProductError, mapLimit, log, logError } from './http.js';
+import { request, route, ProductError, mapLimit, mapLimitSettled, log, logError } from './http.js';
 import { kvGet, kvSet, cacheGet, cacheSet } from './storage.js';
 import { chunk, unique } from './util.js';
 
@@ -10,7 +10,10 @@ const post = (as, r, body, o) => request('jira', as, r, { ...o, method: 'POST', 
 const put = (as, r, body, o) => request('jira', as, r, { ...o, method: 'PUT', body });
 const del = (as, r, o) => request('jira', as, r, { ...o, method: 'DELETE' });
 
-export const ISSUE_FIELDS = ['summary', 'description', 'labels', 'issuetype', 'status', 'project', 'assignee', 'reporter', 'created', 'updated', 'parent', 'duedate', 'priority'];
+export const ISSUE_FIELDS = ['summary', 'description', 'labels', 'issuetype', 'status', 'project', 'assignee', 'reporter', 'creator', 'created', 'updated', 'parent', 'duedate', 'priority'];
+
+/** Endpoint missing on this site / API version: callers fall back to an older equivalent. */
+const unsupported = (err) => err instanceof ProductError && [404, 405, 501].includes(err.status);
 
 /* ------------------------------------------------------------------ search */
 
@@ -47,6 +50,130 @@ export async function countJql(as, jql, { timeoutMs = 5000 } = {}) {
 export async function getIssue(as, key, fields = ISSUE_FIELDS) {
   const params = new URLSearchParams({ fields: fields.join(',') });
   return get(as, route`/rest/api/3/issue/${key}?${params}`);
+}
+
+/**
+ * Fetch many issues at once with POST /rest/api/3/issue/bulkfetch (100 per call). Issues that don't exist
+ * or that the caller can't see are simply absent, so one bad key never fails the batch. Falls back to
+ * bounded per-issue GETs where the endpoint is unavailable.
+ * @returns {Promise<{ issues: any[], missing: string[], unknown: string[] }>} `missing` = confirmed not visible
+ *   (or not existing) for this caller; `unknown` = could not be checked (errors, limits). Callers must decide
+ *   which way `unknown` fails.
+ */
+export async function bulkFetchIssues(as, idsOrKeys, fields = ['summary', 'status'], { timeoutMs, fallbackLimit = 25 } = {}) {
+  const list = unique((idsOrKeys || []).map((x) => String(x).trim()).filter(Boolean));
+  const issues = [];
+  const found = new Set();
+  const retriable = new Set();
+  const note = (i) => {
+    issues.push(i);
+    found.add(String(i.key));
+    found.add(String(i.id));
+  };
+  if (!list.length) return { issues, missing: [], unknown: [] };
+  try {
+    for (const part of chunk(list, 100)) {
+      const res = await post(as, route`/rest/api/3/issue/bulkfetch`, { issueIdsOrKeys: part, fields }, { timeoutMs });
+      for (const i of res?.issues || []) note(i);
+      for (const e of res?.issueErrors || []) {
+        const id = String(e?.issueIdOrKey ?? e?.id ?? e?.issueId ?? '');
+        if (id) retriable.add(id);
+      }
+    }
+    return {
+      issues,
+      missing: list.filter((k) => !found.has(k) && !retriable.has(k)),
+      unknown: list.filter((k) => !found.has(k) && retriable.has(k))
+    };
+  } catch (err) {
+    if (!unsupported(err)) throw err;
+    logError('jira.bulkfetch.unavailable', err);
+  }
+  const missing = [];
+  const unknown = list.slice(fallbackLimit);
+  const results = await mapLimitSettled(list.slice(0, fallbackLimit), 5, (k) => getIssue(as, k, fields));
+  results.forEach((r, i) => {
+    const k = list[i];
+    if (r.ok && r.value?.key) note(r.value);
+    else if (!r.ok && r.error instanceof ProductError && [403, 404].includes(r.error.status)) missing.push(k);
+    else unknown.push(k);
+  });
+  return { issues, missing, unknown };
+}
+
+function latestStatusChange(histories) {
+  let best = null;
+  for (const h of histories || []) {
+    const item = (h?.items || []).find((it) => String(it?.fieldId || it?.field || '').toLowerCase() === 'status');
+    if (!item) continue;
+    const at = h.created || null;
+    if (!best || (at && (!best.at || Date.parse(at) >= Date.parse(best.at)))) {
+      best = {
+        accountId: h.author?.accountId || null,
+        displayName: h.author?.displayName || null,
+        accountType: h.author?.accountType || null,
+        at,
+        to: item.to != null ? String(item.to) : null,
+        toString: item.toString ?? null
+      };
+    }
+  }
+  return best;
+}
+
+/**
+ * Who moved each issue into its current status: the author of its most recent status change.
+ * Uses POST /rest/api/3/changelog/bulkfetch (status field only), falling back to per-issue changelogs.
+ * @param {Array<{id: string, key: string}>} issues
+ * @returns {Promise<Map<string, object|null>>} keyed by issue id. null = no status change recorded;
+ *   an id that is absent from the map could not be read.
+ */
+export async function lastStatusChanges(as, issues, { timeoutMs } = {}) {
+  const list = (issues || []).filter((i) => i && (i.id || i.key));
+  const out = new Map();
+  if (!list.length) return out;
+  try {
+    const ids = list.map((i) => String(i.id || i.key));
+    const byIssue = new Map();
+    let nextPageToken;
+    let pages = 0;
+    do {
+      const body = { issueIdsOrKeys: ids, fieldIds: ['status'], maxResults: 1000 };
+      if (nextPageToken) body.nextPageToken = nextPageToken;
+      const res = await post(as, route`/rest/api/3/changelog/bulkfetch`, body, { timeoutMs });
+      for (const log of res?.issueChangeLogs || []) {
+        const id = String(log.issueId);
+        byIssue.set(id, [...(byIssue.get(id) || []), ...(log.changeHistories || [])]);
+      }
+      nextPageToken = res?.nextPageToken;
+    } while (nextPageToken && ++pages < 5);
+    for (const i of list) out.set(String(i.id), latestStatusChange(byIssue.get(String(i.id)) || []));
+    return out;
+  } catch (err) {
+    if (!unsupported(err)) throw err;
+    logError('jira.changelogBulk.unavailable', err);
+  }
+  await mapLimit(list.slice(0, 25), 5, async (i) => {
+    try {
+      const key = i.key || i.id;
+      const first = await get(as, route`/rest/api/3/issue/${key}/changelog?maxResults=100`, { timeoutMs });
+      let values = first?.values || [];
+      if (first && first.isLast === false && Number(first.total) > values.length) {
+        const startAt = String(Math.max(0, Number(first.total) - 100));
+        const last = await get(as, route`/rest/api/3/issue/${key}/changelog?startAt=${startAt}&maxResults=100`, { timeoutMs });
+        values = last?.values || values;
+      }
+      out.set(String(i.id), latestStatusChange(values));
+    } catch (e) {
+      logError('jira.changelog', e, { key: i.key });
+    }
+  });
+  return out;
+}
+
+/** Add labels without touching the others (PUT issue with an update operation). */
+export async function addLabels(as, key, labels) {
+  return put(as, route`/rest/api/3/issue/${key}`, { update: { labels: labels.map((l) => ({ add: l })) } });
 }
 
 export async function createIssue(as, fields) {
@@ -175,6 +302,17 @@ export async function getStatus(as, idOrName) {
   return get(as, route`/rest/api/3/status/${idOrName}`);
 }
 
+/** `{ id, name, category: 'new'|'indeterminate'|'done'|null }` for a status id, cached for 6 hours. */
+export async function getStatusInfo(as, id, { timeoutMs } = {}) {
+  const cacheKey = `status:${id}`;
+  const cached = await cacheGet(cacheKey).catch(() => null);
+  if (cached?.name) return cached;
+  const s = await get(as, route`/rest/api/3/status/${String(id)}`, { timeoutMs });
+  const info = { id: String(s?.id ?? id), name: s?.name || null, category: s?.statusCategory?.key || null };
+  if (info.name) await cacheSet(cacheKey, info, 6 * 3600_000).catch(() => {});
+  return info;
+}
+
 /* ------------------------------------------------------------------- users */
 
 export async function getUser(as, accountId) {
@@ -266,6 +404,43 @@ export async function filterBrowsableIssueIds(accountId, issueIds, keyById = {})
     }
   });
   return allowed;
+}
+
+/**
+ * Project permissions another user holds, checked as the app (fail-closed: anything that cannot be
+ * verified is reported as not granted).
+ * @param {string} accountId
+ * @param {{ id?: string|number, key?: string }} project
+ * @param {string[]} permissions e.g. ['CREATE_ISSUES', 'ADD_COMMENTS']
+ * @returns {Promise<Record<string, boolean>>}
+ */
+export async function userProjectPermissions(accountId, project, permissions) {
+  const result = Object.fromEntries(permissions.map((p) => [p, false]));
+  if (!accountId || (!project?.id && !project?.key)) return result;
+  if (project.id && Number.isFinite(Number(project.id))) {
+    try {
+      const res = await post('app', route`/rest/api/3/permissions/check`, {
+        accountId,
+        projectPermissions: [{ permissions, projects: [Number(project.id)] }]
+      });
+      for (const pp of res?.projectPermissions || []) {
+        if (pp.permission in result && (pp.projects || []).map(String).includes(String(project.id))) result[pp.permission] = true;
+      }
+      return result;
+    } catch (err) {
+      logError('jira.projectPermissions.bulk', err);
+    }
+  }
+  if (!project.key) return result;
+  await mapLimit(permissions, 3, async (perm) => {
+    try {
+      const users = await get('app', route`/rest/api/3/user/permission/search?accountId=${accountId}&permissions=${perm}&projectKey=${project.key}&maxResults=1`);
+      result[perm] = Array.isArray(users) && users.some((u) => u?.accountId === accountId);
+    } catch (e) {
+      logError('jira.projectPermissions.single', e, { perm });
+    }
+  });
+  return result;
 }
 
 /* ---------------------------------------------------------------- site url */

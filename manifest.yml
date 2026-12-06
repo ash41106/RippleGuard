@@ -23,9 +23,10 @@ modules:
     - key: rippleguard-production-gate
       name: RippleGuard production gate
       description: >-
-        Blocks release of an Engineering Change Order until every RippleGuard
-        approval sub-task (Quality, Procurement, Safety, ...) is done and an
-        impact analysis exists.
+        Blocks release of an Engineering Change Order until an impact analysis
+        of its current revision exists and every required department (Quality,
+        Procurement, Safety, ...) has signed off. Rejected, self-signed and
+        stale approvals do not count.
       function: production-gate
       projectTypes:
         - company-managed
@@ -38,6 +39,9 @@ modules:
       events:
         - avi:jira:created:issue
         - avi:jira:updated:issue
+        - avi:jira:deleted:issue
+      filter:
+        ignoreSelf: true
 
   consumer:
     - key: rippleguard-pipeline-consumer
@@ -156,7 +160,7 @@ modules:
     - key: analyze-eco-impact
       name: Analyze ECO impact
       function: fn-analyze
-      actionVerb: GET
+      actionVerb: UPDATE
       description: "Runs and stores the full blast-radius analysis for an ECO work item: affected SOPs, open supplier/JSM tickets, conflicting ECOs, approvers, risk, delay and disposition."
       inputs:
         issueKey:

@@ -5,7 +5,7 @@
 import { kvs as forgeKvs, WhereConditions } from '@forge/kvs';
 import { mergeConfig, createLedgerEvent, verifyLedger } from '../domain/index.js';
 import { normalizePart, sanitizeKeyPart, isoNow } from './util.js';
-import { log, logError } from './http.js';
+import { request, route, withTimeout, sleep, log, logError } from './http.js';
 
 let store = forgeKvs;
 let beginsWith = (prefix) => WhereConditions.beginsWith(prefix);
@@ -36,6 +36,35 @@ export async function kvDelete(key) {
     await store.delete(key);
   } catch (err) {
     logError('kvs.delete', err, { key });
+  }
+}
+
+/** Error thrown by kvCreate when the key is already taken. */
+export class KeyExistsError extends Error {
+  constructor(key) {
+    super(`KVS key already exists: ${key}`);
+    this.name = 'KeyExistsError';
+    this.key = key;
+  }
+}
+
+/**
+ * Atomic create: write only if the key does not exist yet (keyPolicy FAIL_IF_EXISTS).
+ * Throws KeyExistsError when another writer got there first.
+ */
+export async function kvCreate(key, value) {
+  try {
+    await store.set(key, value, { keyPolicy: 'FAIL_IF_EXISTS' });
+  } catch (err) {
+    // The service rejects the write when the key exists; anything else is a real error.
+    let existing;
+    try {
+      existing = await store.get(key);
+    } catch {
+      throw err;
+    }
+    if (existing !== undefined && existing !== null) throw new KeyExistsError(key);
+    throw err;
   }
 }
 
@@ -171,39 +200,89 @@ const ledgerPrefix = (ecoKey) => `ledger:${sanitizeKeyPart(ecoKey)}:`;
 const ledgerEventKey = (ecoKey, seq) => `${ledgerPrefix(ecoKey)}${String(seq).padStart(6, '0')}`;
 const ledgerHeadKey = (ecoKey) => `ledgerhead:${sanitizeKeyPart(ecoKey)}`;
 
-/** Head pointer holds the full last event (strongly consistent read via kvs.get). */
+/** Jira issue property that anchors the ledger head outside KVS (tail-truncation detection). */
+export const LEDGER_ANCHOR_PROPERTY = 'rippleguard-ledger';
+const MAX_APPEND_ATTEMPTS = 40;
+
+/** Head pointer: a hint to the last event (strongly consistent read via kvs.get). May lag behind. */
 export async function getLedgerHead(ecoKey) {
   return kvGet(ledgerHeadKey(ecoKey));
 }
 
+/** Anchor the ledger head on the ECO itself. Only ever moves forward. Best effort, never throws. */
+async function writeAnchor(ecoKey, event) {
+  try {
+    const current = await getLedgerAnchor(ecoKey);
+    if (current && current.seq >= event.seq) return;
+    await withTimeout(
+      request('jira', 'app', route`/rest/api/3/issue/${ecoKey}/properties/${LEDGER_ANCHOR_PROPERTY}`, {
+        method: 'PUT',
+        body: { seq: event.seq, hash: event.hash, ts: event.ts }
+      }),
+      3000,
+      'ledger anchor'
+    );
+  } catch (err) {
+    logError('ledger.anchor', err, { ecoKey, seq: event.seq });
+  }
+}
+
+/** The anchored `{ seq, hash, ts }` for an ECO, null when there is none, undefined when it cannot be read. */
+export async function getLedgerAnchor(ecoKey) {
+  try {
+    const res = await withTimeout(
+      request('jira', 'app', route`/rest/api/3/issue/${ecoKey}/properties/${LEDGER_ANCHOR_PROPERTY}`, { allowStatuses: [404] }),
+      4000,
+      'ledger anchor read'
+    );
+    if (res.status === 404) return null;
+    const v = res.body?.value;
+    return v && Number.isFinite(Number(v.seq)) && typeof v.hash === 'string' ? { seq: Number(v.seq), hash: v.hash, ts: v.ts || null } : null;
+  } catch (err) {
+    logError('ledger.anchorRead', err, { ecoKey });
+    return undefined;
+  }
+}
+
 /**
- * Append a hash-chained event. Reads the head (strong), builds the event with the domain,
- * writes the event row and then advances the head. A collision on the event key (a concurrent
- * writer) causes a re-read and retry.
+ * Append a hash-chained event. Each event row is created atomically (FAIL_IF_EXISTS), so two writers
+ * can never both take the same sequence number. On a conflict the writer reads the event that took the
+ * slot, chains from it and tries the next slot; a lagging head pointer is caught up the same way.
+ * After the write the head pointer and the Jira anchor are advanced.
  */
 export async function appendLedger(ecoKey, { type, actorAccountId, summary, data }) {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const head = await getLedgerHead(ecoKey);
-    const event = await createLedgerEvent(head || null, {
-      ecoKey,
-      type,
-      actorAccountId: actorAccountId || null,
-      summary: String(summary || type).slice(0, 500),
-      data: data || {}
-    });
+  const input = {
+    ecoKey,
+    type,
+    actorAccountId: actorAccountId || null,
+    summary: String(summary || type).slice(0, 500),
+    data: data || {}
+  };
+  let prev = await getLedgerHead(ecoKey);
+  for (let attempt = 0; attempt < MAX_APPEND_ATTEMPTS; attempt++) {
+    const event = await createLedgerEvent(prev || null, input);
     const key = ledgerEventKey(ecoKey, event.seq);
-    const existing = await kvGet(key);
-    if (existing) {
-      log('ledger.collision', { ecoKey, seq: event.seq, attempt });
-      if (!head || existing.seq >= (head.seq ?? -1)) await kvSet(ledgerHeadKey(ecoKey), existing);
+    try {
+      await kvCreate(key, event);
+    } catch (err) {
+      if (!(err instanceof KeyExistsError)) throw err;
+      const occupant = await kvGet(key);
+      if (!occupant) throw err;
+      prev = occupant;
+      if (attempt > 4) await sleep(5 + Math.floor(Math.random() * 25));
       continue;
     }
-    await kvSet(key, event);
-    await kvSet(ledgerHeadKey(ecoKey), event);
+    try {
+      const head = await getLedgerHead(ecoKey);
+      if (!head || (Number(head.seq) || 0) < event.seq) await kvSet(ledgerHeadKey(ecoKey), event);
+    } catch (err) {
+      logError('ledger.head', err, { ecoKey, seq: event.seq }); // the head is only a hint; the next append catches up
+    }
+    await writeAnchor(ecoKey, event);
     log('ledger.append', { ecoKey, type, seq: event.seq });
     return event;
   }
-  throw new Error(`Could not append ledger event for ${ecoKey} after concurrent writes`);
+  throw new Error(`Could not append ledger event for ${ecoKey} after ${MAX_APPEND_ATTEMPTS} concurrent attempts`);
 }
 
 /** Append, swallowing errors (ledger must never break a user flow). */
@@ -216,33 +295,89 @@ export async function appendLedgerSafe(ecoKey, evt) {
   }
 }
 
-export async function getLedger(ecoKey) {
-  const rows = await kvList(ledgerPrefix(ecoKey), { max: 5000 });
-  const events = rows.map((r) => r.value).filter(Boolean);
-  const head = await getLedgerHead(ecoKey);
-  // Query results are eventually consistent: make sure the strongly-read head is included.
-  if (head && !events.some((e) => e.seq === head.seq)) events.push(head);
-  events.sort((a, b) => a.seq - b.seq);
-  return events;
+const MAX_GAP_FILL = 200;
+const MAX_FORWARD_PROBE = 25;
+
+/**
+ * Read a ledger. KVS queries are eventually consistent, so the result is completed with strongly consistent
+ * reads: every missing sequence number up to the highest known one (head pointer, `upTo`, listed rows) is
+ * fetched with `kvs.get`, and slots after it are probed until the first empty one (a lagging head pointer).
+ * A slot that is still empty afterwards really is missing and verification reports the gap.
+ */
+async function loadLedger(ecoKey, upTo = 0) {
+  const [rows, head] = await Promise.all([kvList(ledgerPrefix(ecoKey), { max: 5000 }), getLedgerHead(ecoKey)]);
+  const bySeq = new Map();
+  for (const r of rows) if (r.value && Number.isFinite(Number(r.value.seq))) bySeq.set(Number(r.value.seq), r.value);
+  let top = Math.max(0, Number(upTo) || 0, Number(head?.seq) || 0, ...bySeq.keys());
+  const missing = [];
+  for (let s = 1; s <= top && missing.length < MAX_GAP_FILL; s++) if (!bySeq.has(s)) missing.push(s);
+  await Promise.all(
+    missing.map(async (s) => {
+      const e = await kvGet(ledgerEventKey(ecoKey, s));
+      if (e) bySeq.set(s, e);
+    })
+  );
+  if (head && !bySeq.has(Number(head.seq))) bySeq.set(Number(head.seq), head);
+  for (let i = 0; i < MAX_FORWARD_PROBE; i++) {
+    const next = await kvGet(ledgerEventKey(ecoKey, top + 1));
+    if (!next) break;
+    top += 1;
+    bySeq.set(top, next);
+  }
+  return Array.from(bySeq.values()).sort((a, b) => a.seq - b.seq);
 }
 
-export async function getLedgerWithVerification(ecoKey) {
-  const events = await getLedger(ecoKey);
+export async function getLedger(ecoKey) {
+  return loadLedger(ecoKey);
+}
+
+/**
+ * Check a verified chain against its external anchor.
+ * @returns {{ ok: boolean|null, reason: string|null }} ok null = no anchor or anchor unreadable
+ */
+export function checkAnchor(events, anchor) {
+  if (anchor === undefined) return { ok: null, reason: 'The Jira anchor could not be read; only the hash chain was verified.' };
+  if (!anchor) return { ok: null, reason: null };
+  const match = events.find((e) => Number(e.seq) === anchor.seq);
+  const last = events[events.length - 1];
+  if (!match) {
+    return {
+      ok: false,
+      reason: `Ledger truncated: the Jira anchor records event #${anchor.seq}, but the stored chain ${last ? `ends at #${last.seq}` : 'is empty'}.`
+    };
+  }
+  if (match.hash !== anchor.hash) return { ok: false, reason: `Ledger rewritten: event #${anchor.seq} no longer matches the hash anchored in Jira.` };
+  return { ok: true, reason: null };
+}
+
+export async function getLedgerWithVerification(ecoKey, { anchor: withAnchor = true } = {}) {
+  const anchor = withAnchor ? await getLedgerAnchor(ecoKey) : null;
+  const events = await loadLedger(ecoKey, anchor?.seq || 0);
   let verification;
   try {
     verification = await verifyLedger(events);
   } catch (err) {
     logError('ledger.verify', err, { ecoKey });
-    verification = { valid: false, count: events.length, brokenAt: null, headHash: null, error: err.message };
+    verification = { valid: false, count: events.length, brokenAt: null, headHash: null, error: err.message, reason: err.message };
   }
+  const anchorCheck = checkAnchor(events, anchor);
+  verification = {
+    ...verification,
+    anchor: anchor || null,
+    anchorOk: anchorCheck.ok,
+    valid: !!verification.valid && anchorCheck.ok !== false,
+    reason: verification.valid ? anchorCheck.reason || verification.reason || null : verification.reason
+  };
   return { events, verification };
 }
 
 export async function deleteLedger(ecoKey) {
+  const events = await loadLedger(ecoKey);
   const rows = await kvList(ledgerPrefix(ecoKey), { max: 5000 });
-  for (const r of rows) await kvDelete(r.key);
+  const keys = new Set([...rows.map((r) => r.key), ...events.map((e) => ledgerEventKey(ecoKey, e.seq))]);
+  for (const k of keys) await kvDelete(k);
   await kvDelete(ledgerHeadKey(ecoKey));
-  return rows.length;
+  return keys.size;
 }
 
 /* ----------------------------------------------------- misc repositories */
@@ -263,9 +398,74 @@ export async function addReport(ecoKey, report) {
   await kvSet(reportsKey(ecoKey), list.slice(-50));
 }
 
-const doneKey = (ecoKey) => `approvalsdone:${sanitizeKeyPart(ecoKey)}`;
-export const getRecordedDoneApprovals = async (ecoKey) => (await kvGet(doneKey(ecoKey))) || [];
-export const setRecordedDoneApprovals = (ecoKey, keys) => kvSet(doneKey(ecoKey), keys);
+/**
+ * Approval decisions already written to the ledger. One marker per decision, created atomically, so two
+ * concurrent gate evaluations never log the same sign-off twice.
+ */
+const decisionPrefix = (ecoKey) => `approvaldecision:${sanitizeKeyPart(ecoKey)}:`;
+const decisionKey = (ecoKey, decisionId) => `${decisionPrefix(ecoKey)}${sanitizeKeyPart(decisionId)}`.slice(0, 480);
+/** True when this call claimed the decision (it was not recorded before). */
+export async function claimDecision(ecoKey, decisionId) {
+  try {
+    await kvCreate(decisionKey(ecoKey, decisionId), { at: isoNow() });
+    return true;
+  } catch (err) {
+    if (err instanceof KeyExistsError) return false;
+    throw err;
+  }
+}
+export const releaseDecision = (ecoKey, decisionId) => kvDelete(decisionKey(ecoKey, decisionId));
+
+/** Small index of tracked ECOs: `{ parts, revisionId, revisionNumber, approvalIds, active, statusCategory, ... }`. */
+const ecoIndexKey = (ecoKey) => `eco:${sanitizeKeyPart(ecoKey)}`;
+export const getEcoIndex = (ecoKey) => kvGet(ecoIndexKey(ecoKey));
+export const setEcoIndex = (ecoKey, value) => kvSet(ecoIndexKey(ecoKey), { ...value, ecoKey, updatedAt: isoNow() });
+/** Read-modify-write of the ECO index (last writer wins on the fields it changes). */
+export async function updateEcoIndex(ecoKey, patchFn) {
+  const prev = (await getEcoIndex(ecoKey)) || {};
+  const next = { ...prev, ...(patchFn(prev) || {}) };
+  await setEcoIndex(ecoKey, next);
+  return next;
+}
+
+/** Approval task (by stable issue id) → the ECO, department and revision it was created for. */
+const approvalIndexKey = (issueId) => `approvalidx:${sanitizeKeyPart(issueId)}`;
+export const getApprovalIndex = (issueId) => kvGet(approvalIndexKey(issueId));
+export const setApprovalIndex = (issueId, value) => kvSet(approvalIndexKey(issueId), value);
+export const deleteApprovalIndex = (issueId) => kvDelete(approvalIndexKey(issueId));
+
+/**
+ * Short-lived mutex (FAIL_IF_EXISTS). Returns a token, or null when someone else holds a fresh lock.
+ * A lock older than `ttlMs` is considered abandoned and taken over.
+ */
+export async function acquireLock(name, ttlMs = 90_000) {
+  const key = `lock:${sanitizeKeyPart(name)}`;
+  const token = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  try {
+    await kvCreate(key, { token, at: Date.now() });
+    return token;
+  } catch (err) {
+    if (!(err instanceof KeyExistsError)) throw err;
+  }
+  const held = await kvGet(key);
+  if (held && Date.now() - (Number(held.at) || 0) < ttlMs) return null;
+  await kvSet(key, { token, at: Date.now() });
+  return token;
+}
+export async function releaseLock(name, token) {
+  const key = `lock:${sanitizeKeyPart(name)}`;
+  try {
+    const held = await kvGet(key);
+    if (!held || held.token === token) await kvDelete(key);
+  } catch (err) {
+    logError('lock.release', err, { name });
+  }
+}
+
+/** Last gate evaluation, used by the validator's failure policy. */
+const gateStateKey = (ecoKey) => `gatestate:${sanitizeKeyPart(ecoKey)}`;
+export const getGateState = (ecoKey) => kvGet(gateStateKey(ecoKey));
+export const setGateState = (ecoKey, value) => kvSet(gateStateKey(ecoKey), { ...value, at: isoNow() });
 
 /** Simple TTL cache entry: { value, expiresAt }. */
 export async function cacheGet(key) {
@@ -278,14 +478,18 @@ export async function cacheSet(key, value, ttlMs) {
   await kvSet(`cache:${sanitizeKeyPart(key)}`, { value, expiresAt: ttlMs ? Date.now() + ttlMs : null });
 }
 
-/** Remove everything RippleGuard stored for an ECO. */
+/** Remove everything RippleGuard stored for an ECO. Only call this once the ECO itself is gone. */
 export async function deleteEcoData(ecoKey) {
   const holds = await deleteHoldsForEco(ecoKey);
   const ledger = await deleteLedger(ecoKey);
   await deleteAnalysis(ecoKey);
   await kvDelete(redlineKey(ecoKey));
   await kvDelete(reportsKey(ecoKey));
-  await kvDelete(doneKey(ecoKey));
+  for (const r of await kvList(decisionPrefix(ecoKey), { max: 2000 })) await kvDelete(r.key);
+  const index = await getEcoIndex(ecoKey);
+  for (const id of index?.approvalIds || []) await kvDelete(approvalIndexKey(id));
+  await kvDelete(ecoIndexKey(ecoKey));
+  await kvDelete(gateStateKey(ecoKey));
   await kvDelete(`autopilot:${sanitizeKeyPart(ecoKey)}`);
   return { holds, ledger };
 }

@@ -17,7 +17,8 @@ import {
   mapCompliance,
   buildGraph,
   adfToText,
-  extractTextSnippets
+  extractTextSnippets,
+  changeRevision
 } from '../domain/index.js';
 import { AppError, ErrorCodes, deadline, withTimeout, mapLimit, mapLimitSettled, log, logError } from './http.js';
 import * as jira from './jira.js';
@@ -25,8 +26,8 @@ import * as confluence from './confluence.js';
 import { enrichSafe } from './teamworkGraph.js';
 import { generateNarrative, extractIntentWithLlm } from './llm.js';
 import { isEco, loadIssue, getProfile, sanitizeProfile, issueDescriptionText } from './ecoProfile.js';
-import { listApprovals } from './approvalsService.js';
-import { getConfig, getAnalysis, saveAnalysis, upsertHold, updateHoldsForEco, appendLedgerSafe, getLedger, kvSet } from './storage.js';
+import { evaluateGate, holdParts as holdPartsOf } from './approvalsService.js';
+import { getConfig, getAnalysis, saveAnalysis, upsertHold, updateHoldsForEco, appendLedgerSafe, getLedger, getEcoIndex, updateEcoIndex, kvSet } from './storage.js';
 import { findPartSnippets, mentionsPart, pageIdFromUrl, storageToText, phrase, quote, unique, cleanPart, statusCategoryOf, truncate } from './util.js';
 
 const MAX_SEARCH_PARTS = 6;
@@ -421,8 +422,12 @@ function buildPeople({ documents, tickets, config, workload }) {
 
 /* --------------------------------------------------------------- compute */
 
-/** Run the deterministic domain over a profile + impacts. */
-export async function computeAnalysis({ profile, impacts, config, evidence }) {
+/**
+ * Run the deterministic domain over a profile + impacts.
+ * `evidence` may be an object or a function of the computed `{ classification, departments }` (compliance evidence
+ * depends on which approvals the routed departments already have). `excludeAccountIds` are never routed as approvers.
+ */
+export async function computeAnalysis({ profile, impacts, config, evidence, excludeAccountIds = [] }) {
   // Live open-workload numbers (Teamwork Graph / JQL) override anything stored on configured approvers.
   const load = new Map((impacts.people || []).filter((p) => typeof p.openWorkload === 'number').map((p) => [p.accountId, p.openWorkload]));
   const cfg = {
@@ -435,11 +440,11 @@ export async function computeAnalysis({ profile, impacts, config, evidence }) {
     )
   };
   const classification = await classifyChange(profile, impacts);
-  const departments = await determineDepartments(profile, classification, impacts, cfg);
+  const departments = await determineDepartments(profile, classification, impacts, cfg, { excludeAccountIds });
   const risk = await scoreRisk(profile, classification, impacts);
   const delay = await estimateDelay(classification, departments, impacts);
   const disposition = await recommendDisposition(profile, classification, risk);
-  const compliance = await mapCompliance(profile, classification, evidence);
+  const compliance = await mapCompliance(profile, classification, typeof evidence === 'function' ? await evidence({ classification, departments }) : evidence);
   return { classification, departments, risk, delay, disposition, compliance };
 }
 
@@ -478,12 +483,29 @@ async function finish(analysis, config, dl) {
 
 /* ------------------------------------------------------------ runAnalysis */
 
+/** Time budgets. Forge UI resolvers are cut off after 25 s, so callers that do more work pass a smaller one. */
+const USER_BUDGET_MS = 21000;
+const APP_BUDGET_MS = 60000;
+
+/** `[{ id, number }]` of every change revision analysed for an ECO. */
+function revisionHistory(ecoIndex, prior) {
+  const list = [...(ecoIndex?.revisions || [])];
+  if (prior?.revision?.id && !list.some((r) => r.id === prior.revision.id)) list.push({ id: prior.revision.id, number: prior.revision.number || 1 });
+  return list;
+}
+
+/** A revision keeps its number when it comes back; new content gets the next number. */
+function revisionNumberFor(history, id) {
+  const known = history.find((r) => r.id === id);
+  return known ? known.number : history.reduce((max, r) => Math.max(max, Number(r.number) || 0), 0) + 1;
+}
+
 /**
- * Full analysis of an ECO. Persists analysis + holds + ledger event.
- * @param {{ issueKey: string, accountId?: string, mode?: 'user'|'app', cloudId?: string, force?: boolean }} args
+ * Full analysis of an ECO. Persists analysis + holds + ECO index + ledger event.
+ * @param {{ issueKey: string, accountId?: string, mode?: 'user'|'app', cloudId?: string, force?: boolean, budgetMs?: number }} args
  */
-export async function runAnalysis({ issueKey, accountId = null, mode = 'user', cloudId = null, force = false }) {
-  const dl = deadline(mode === 'app' ? 60000 : 21000);
+export async function runAnalysis({ issueKey, accountId = null, mode = 'user', cloudId = null, force = false, budgetMs = null }) {
+  const dl = deadline(budgetMs || (mode === 'app' ? APP_BUDGET_MS : USER_BUDGET_MS));
   const as = mode === 'app' ? 'app' : 'user';
   const started = Date.now();
   const [config, issue, siteUrl] = await Promise.all([getConfig(), loadIssue(as, issueKey), jira.getSiteUrl(as)]);
@@ -495,19 +517,23 @@ export async function runAnalysis({ issueKey, accountId = null, mode = 'user', c
   }
   if (cloudId) await kvSet('cloudId', cloudId).catch(() => {});
 
-  const [{ profile: loaded, stored }, prior, ledger, approvals] = await Promise.all([
+  const [{ profile: loaded, stored }, prior, ledger, ecoIndex] = await Promise.all([
     getProfile(as, issue, config),
     getAnalysis(ecoKey),
     getLedger(ecoKey).catch(() => []),
-    listApprovals(as, ecoKey, config).catch((err) => {
-      logError('analysis.listApprovals', err);
-      return [];
-    })
+    getEcoIndex(ecoKey).catch(() => null)
   ]);
   const detected = isEco(issue, config);
   if (!detected && !stored && !prior && !force) {
     throw new AppError(ErrorCodes.NOT_ECO, `${ecoKey} is not detected as an ECO. Add the "eco" label, use an ECO issue type, or save an ECO profile first.`);
   }
+
+  // The revision is taken from the profile as stored or inferred, before any AI fill-in or config default,
+  // so the gate can recompute it deterministically and detect later edits.
+  const base = changeRevision(loaded);
+  const history = revisionHistory(ecoIndex, prior);
+  const revision = { id: base.id, number: revisionNumberFor(history, base.id), snapshot: base.snapshot, fingerprint: base.fingerprint };
+  const createdAt = new Date().toISOString();
 
   const warnings = [];
   let profile = { ...loaded, ecoKey };
@@ -538,14 +564,38 @@ export async function runAnalysis({ issueKey, accountId = null, mode = 'user', c
   });
 
   const types = new Set(ledger.map((e) => e.type));
-  const evidence = {
-    analyzed: true,
-    approvalsCreated: approvals.length > 0 || types.has('APPROVALS_CREATED'),
-    approvalsComplete: approvals.length > 0 && approvals.every((a) => a.done),
-    redlinesPosted: types.has('REDLINES_POSTED'),
-    reportPublished: types.has('REPORT_PUBLISHED')
+  let approvalGate = null;
+  const evidence = async ({ departments }) => {
+    // Assess existing approvals against this revision (they are bound to the revision they were created for).
+    try {
+      approvalGate = await withTimeout(
+        evaluateGate(ecoKey, {
+          as,
+          config,
+          issue,
+          analysis: { ecoKey, createdAt, revision, departments, parts, profile, impacts: gathered.impacts },
+          recordEvents: false,
+          timeoutMs: dl.budget(4000)
+        }),
+        dl.budget(5000),
+        'approvals'
+      );
+    } catch (err) {
+      logError('analysis.approvals', err, { ecoKey });
+      warnings.push('Existing approvals could not be checked.');
+    }
+    const required = departments.filter((d) => d.required);
+    const current = (approvalGate?.approvals || []).filter((a) => a.current);
+    return {
+      analyzed: true,
+      approvalsCreated: current.length > 0,
+      approvalsComplete: current.length > 0 && required.every((d) => current.some((a) => a.department === d.id)) && current.every((a) => a.state === 'approved'),
+      redlinesPosted: types.has('REDLINES_POSTED'),
+      reportPublished: types.has('REPORT_PUBLISHED')
+    };
   };
-  const computed = await computeAnalysis({ profile, impacts: gathered.impacts, config, evidence });
+  const excludeAccountIds = config.approvalPolicy?.independentApprover ? unique([issue.fields?.reporter?.accountId, issue.fields?.creator?.accountId]) : [];
+  const computed = await computeAnalysis({ profile, impacts: gathered.impacts, config, evidence, excludeAccountIds });
 
   const analysis = {
     id: `${ecoKey}-${Date.now()}`,
@@ -553,7 +603,7 @@ export async function runAnalysis({ issueKey, accountId = null, mode = 'user', c
     ecoUrl: jira.issueUrl(siteUrl, ecoKey),
     ecoSummary: issue.fields?.summary || '',
     ecoStatus: issue.fields?.status?.name || null,
-    createdAt: new Date().toISOString(),
+    createdAt,
     initiatorAccountId: accountId,
     mode: 'analysis',
     runAs: mode,
@@ -566,17 +616,21 @@ export async function runAnalysis({ issueKey, accountId = null, mode = 'user', c
     graph: { nodes: [], edges: [] },
     sources: gathered.sources,
     capabilities: gathered.capabilities,
-    warnings: [...warnings, ...gathered.warnings]
+    warnings: [...warnings, ...gathered.warnings],
+    revision,
+    restricted: null
   };
   await finish(analysis, config, dl);
 
   const persisted = await saveAnalysis(analysis);
-  await persistHolds({ analysis, issue, prior, approvals });
+  await persistHolds({ analysis, issue, prior, ecoIndex, history, gate: approvalGate });
   await appendLedgerSafe(ecoKey, {
     type: 'ECO_ANALYZED',
     actorAccountId: accountId,
-    summary: `Impact analysis: risk ${analysis.risk.score} (${analysis.risk.band}), ${analysis.impacts.documents.length} document(s), ${analysis.impacts.tickets.length} ticket(s), ${analysis.impacts.conflicts.length} conflict(s)`,
+    summary: `Impact analysis of revision ${revision.number}: risk ${analysis.risk.score} (${analysis.risk.band}), ${analysis.impacts.documents.length} document(s), ${analysis.impacts.tickets.length} ticket(s), ${analysis.impacts.conflicts.length} conflict(s)`,
     data: {
+      revision: revision.id,
+      revisionNumber: revision.number,
       riskScore: analysis.risk.score,
       riskBand: analysis.risk.band,
       changeClass: analysis.classification.changeClass,
@@ -595,15 +649,19 @@ export async function runAnalysis({ issueKey, accountId = null, mode = 'user', c
   return persisted;
 }
 
-async function persistHolds({ analysis, issue, prior, approvals }) {
-  const { ecoKey, parts } = analysis;
+/** Write the part holds and the small ECO index the trigger reads. Released (Done) ECOs hold nothing. */
+async function persistHolds({ analysis, issue, prior, ecoIndex, history, gate }) {
+  const { ecoKey, parts, revision } = analysis;
   const statusCat = statusCategoryOf(issue.fields?.status);
-  const pending = approvals.length
-    ? approvals.filter((a) => !a.done).map((a) => a.departmentLabel || a.department)
-    : analysis.departments.filter((d) => d.required).map((d) => d.label);
-  const holdParts = unique([parts.current, ...(analysis.profile.additionalParts || [])].filter(Boolean));
+  const active = statusCat !== 'done';
+  const required = analysis.departments.filter((d) => d.required);
+  const current = (gate?.approvals || []).filter((a) => a.current);
+  const pending = gate
+    ? unique([...current.filter((a) => a.state !== 'approved').map((a) => a.departmentLabel), ...required.filter((d) => !current.some((a) => a.department === d.id)).map((d) => d.label)])
+    : required.map((d) => d.label);
+  const held = holdPartsOf(analysis);
   try {
-    for (const part of holdParts) {
+    for (const part of held) {
       await upsertHold({
         part,
         ecoKey,
@@ -614,14 +672,31 @@ async function persistHolds({ analysis, issue, prior, approvals }) {
         riskBand: analysis.risk.band,
         proposedPart: parts.proposed,
         pendingApprovals: pending,
-        active: statusCat !== 'done'
+        revisionId: revision.id,
+        active,
+        inactiveReason: active ? null : 'released'
       });
     }
-    const removed = (prior?.parts?.all || []).filter((p) => p !== parts.proposed && !holdParts.includes(p));
-    if (removed.length) await updateHoldsForEco(ecoKey, removed, { active: false, pendingApprovals: [] });
+    const removed = unique([...(prior?.parts?.all || []), ...(ecoIndex?.parts || [])]).filter((p) => !held.includes(p));
+    if (removed.length) await updateHoldsForEco(ecoKey, removed, { active: false, inactiveReason: 'removed', pendingApprovals: [] });
   } catch (err) {
     logError('analysis.holds', err, { ecoKey });
     analysis.warnings.push('Part holds could not be updated.');
+  }
+  try {
+    const revisions = history.some((r) => r.id === revision.id) ? history : [...history, { id: revision.id, number: revision.number }];
+    await updateEcoIndex(ecoKey, () => ({
+      ecoId: String(issue.id),
+      parts: held,
+      revisionId: revision.id,
+      revisionNumber: revision.number,
+      revisions: revisions.slice(-50),
+      statusCategory: statusCat,
+      active
+    }));
+  } catch (err) {
+    logError('analysis.ecoIndex', err, { ecoKey });
+    analysis.warnings.push('The ECO index could not be updated.');
   }
 }
 
@@ -631,8 +706,8 @@ async function persistHolds({ analysis, issue, prior, approvals }) {
  * What-if simulation. Nothing is written.
  * @param {{ currentPart, proposedPart?, description?, productLine?, changeType?, fff?, interchangeable?, safetyCritical?, regulated? }} input
  */
-export async function simulate(input, accountId = null, { mode = 'user', cloudId = null } = {}) {
-  const dl = deadline(21000);
+export async function simulate(input, accountId = null, { mode = 'user', cloudId = null, budgetMs = null } = {}) {
+  const dl = deadline(budgetMs || USER_BUDGET_MS);
   const currentPart = cleanPart(String(input?.currentPart || ''));
   if (!currentPart) throw new AppError(ErrorCodes.VALIDATION, 'A valid current part number is required (for example BC-X200).');
   const proposedPart = input?.proposedPart ? cleanPart(String(input.proposedPart)) : null;

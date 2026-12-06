@@ -1,6 +1,6 @@
 // RippleGuard-specific presentational components shared by the issue panel and the global page.
 import Icon from './Icon.jsx';
-import { Avatar, Card, Chip, ExtLink, Lozenge, Tooltip, formatDate, cx } from './ui.jsx';
+import { Avatar, Banner, Card, Chip, ExtLink, Lozenge, Tooltip, formatDate, cx } from './ui.jsx';
 import { bandColor } from './viz.jsx';
 
 /* ───────────── Logo ───────────── */
@@ -56,16 +56,54 @@ export function RiskBadge({ score, band }) {
   );
 }
 
-/* ───────────── Node types (graph + lists) ───────────── */
+/* ───────────── Node types (graph + lists) ─────────────
+ * Every type has its own shape as well as its own colour, so the graph and its legend
+ * stay readable without colour (documents = squares, tickets = diamonds, parts = hexagons,
+ * conflicts = triangles, approvers and the ECO = circles). */
 export const NODE_TYPES = {
-  eco: { label: 'ECO', color: '#22A06B', icon: 'radar' },
-  part: { label: 'Parts', color: '#8590A2', icon: 'part' },
-  document: { label: 'Documents', color: '#C9372C', icon: 'doc' },
-  ticket: { label: 'Open tickets', color: '#E2B203', icon: 'ticket' },
-  approver: { label: 'Approvers', color: '#1D7AFC', icon: 'user' },
-  conflict: { label: 'Conflicting ECOs', color: '#8270DB', icon: 'conflict' },
+  eco: { label: 'ECO', color: '#22A06B', icon: 'radar', shape: 'circle' },
+  part: { label: 'Parts', color: '#8590A2', icon: 'part', shape: 'hexagon' },
+  document: { label: 'Documents', color: '#C9372C', icon: 'doc', shape: 'square' },
+  ticket: { label: 'Open tickets', color: '#E2B203', icon: 'ticket', shape: 'diamond' },
+  approver: { label: 'Approvers', color: '#1D7AFC', icon: 'user', shape: 'circle' },
+  conflict: { label: 'Conflicting ECOs', color: '#8270DB', icon: 'conflict', shape: 'triangle' },
 };
 export const COLOR_HEX = { red: '#C9372C', yellow: '#E2B203', blue: '#1D7AFC', purple: '#8270DB', gray: '#8590A2', green: '#22A06B' };
+
+/** SVG shape of a node type, centred on 0,0 with roughly the area of a circle of radius r. */
+export function NodeShape({ type, r, ...props }) {
+  const shape = NODE_TYPES[type]?.shape || 'circle';
+  if (shape === 'square') {
+    const s = r * 1.78;
+    return <rect x={-s / 2} y={-s / 2} width={s} height={s} rx={s * 0.22} {...props} />;
+  }
+  if (shape === 'diamond') {
+    const d = r * 1.27;
+    return <polygon points={`0,${-d} ${d},0 0,${d} ${-d},0`} {...props} />;
+  }
+  if (shape === 'hexagon') {
+    const h = r * 1.1;
+    const pts = [0, 1, 2, 3, 4, 5].map((i) => {
+      const a = ((60 * i - 90) * Math.PI) / 180;
+      return `${(Math.cos(a) * h).toFixed(2)},${(Math.sin(a) * h).toFixed(2)}`;
+    });
+    return <polygon points={pts.join(' ')} {...props} />;
+  }
+  if (shape === 'triangle') {
+    const t = r * 1.45;
+    const x = t * Math.sin(Math.PI / 3);
+    return <polygon points={`0,${(-t).toFixed(2)} ${x.toFixed(2)},${(t / 2).toFixed(2)} ${(-x).toFixed(2)},${(t / 2).toFixed(2)}`} strokeLinejoin="round" {...props} />;
+  }
+  return <circle r={r} {...props} />;
+}
+/** Small legend glyph (shape + colour) for a node type. */
+export function NodeGlyph({ type, size = 12, color }) {
+  return (
+    <svg className="rg-node-shape" width={size} height={size} viewBox="-8 -8 16 16" aria-hidden>
+      <NodeShape type={type} r={type === 'conflict' ? 5.2 : 5.8} fill={color || NODE_TYPES[type]?.color || '#8590A2'} />
+    </svg>
+  );
+}
 
 export const DOC_KIND_LABEL = { sop: 'SOP', 'work-instruction': 'Work instruction', bom: 'BOM', 'test-procedure': 'Test procedure', spec: 'Specification', drawing: 'Drawing', other: 'Document' };
 
@@ -156,7 +194,7 @@ export function ClassCard({ classification }) {
       <div className="rg-row-wrap">
         {classification.requalification?.length ? (
           classification.requalification.map((q) => (
-            <Tooltip key={q} content={REQUAL_HELP[q]}>
+            <Tooltip key={q} content={REQUAL_HELP[q]} focusable>
               <Chip color={q === 'PPAP' ? '#8270DB' : q === 'FAI' ? '#1D7AFC' : '#22A06B'} outline>
                 {q}
               </Chip>
@@ -246,32 +284,96 @@ export function RecommendationChip({ value }) {
 export const LOCATION_LABEL = { stores: 'Stores', wip: 'Work in progress', 'finished-goods': 'Finished goods', supplier: 'At supplier / on order', field: 'In the field' };
 
 /* ───────────── Ledger ───────────── */
-const EVENT_META = {
-  ECO_ANALYZED: { icon: 'radar', color: '#1D7AFC', label: 'Analyzed' },
+export const EVENT_META = {
+  ECO_ANALYZED: { icon: 'radar', color: '#1D7AFC', label: 'Impact analysis run' },
   APPROVALS_CREATED: { icon: 'users', color: '#8270DB', label: 'Approvals created' },
-  APPROVAL_COMPLETED: { icon: 'check', color: '#22A06B', label: 'Approval completed' },
+  APPROVAL_COMPLETED: { icon: 'checkCircle', color: '#22A06B', label: 'Approval signed' },
+  APPROVAL_REJECTED: { icon: 'xCircle', color: '#C9372C', label: 'Approval rejected' },
+  APPROVALS_SUPERSEDED: { icon: 'history', color: '#8590A2', label: 'Approvals superseded' },
   REDLINES_POSTED: { icon: 'edit', color: '#C9372C', label: 'Redlines posted' },
   GATE_BLOCKED: { icon: 'lock', color: '#C9372C', label: 'Gate blocked' },
   GATE_PASSED: { icon: 'unlock', color: '#22A06B', label: 'Gate passed' },
+  ECO_RELEASED: { icon: 'rocket', color: '#22A06B', label: 'ECO released' },
+  ECO_REOPENED: { icon: 'refresh', color: '#F38A3F', label: 'ECO reopened' },
   REPORT_PUBLISHED: { icon: 'publish', color: '#0B7A8A', label: 'Report published' },
   PROFILE_UPDATED: { icon: 'edit', color: '#8590A2', label: 'Profile updated' },
   SIMULATION_CONVERTED: { icon: 'flask', color: '#8270DB', label: 'Simulation converted' },
 };
+const shortHash = (h) => String(h || '').slice(0, 10);
+
 export function VerificationBadge({ verification }) {
   if (!verification) return null;
   if (verification.valid) {
     return (
       <Lozenge tone="success" bold size="lg" icon="shieldCheck" title={verification.headHash ? `Head hash ${verification.headHash}` : undefined}>
-        Chain intact ✓ ({verification.count} events)
+        Chain intact ({verification.count} events)
       </Lozenge>
     );
   }
   return (
-    <Lozenge tone="danger" bold size="lg" icon="alert">
-      Tamper detected at #{verification.brokenAt}
+    <Lozenge tone="danger" bold size="lg" icon="alert" title={verification.reason || undefined}>
+      {verification.brokenAt != null ? `Tamper detected at #${verification.brokenAt}` : 'Verification failed'}
     </Lozenge>
   );
 }
+
+/** "Anchored in Jira at #12": the ECO's rippleguard-ledger issue property (ARCHITECTURE §6b). */
+export function AnchorBadge({ anchor, verification }) {
+  if (!anchor || anchor.seq == null) {
+    // Only worth mentioning when the chain has events: an empty ledger has nothing to anchor.
+    if (!verification?.count) return null;
+    return (
+      <span className="rg-anchor rg-anchor--missing">
+        <Icon name="anchor" size={13} /> Not anchored in Jira yet
+      </span>
+    );
+  }
+  const detail = `Jira issue property rippleguard-ledger records event #${anchor.seq}${anchor.hash ? `, hash ${anchor.hash}` : ''}${anchor.ts ? `, written ${formatDate(anchor.ts, true)}` : ''}. Truncating or rewriting the stored chain is detected against it.`;
+  return (
+    <Tooltip content={detail} focusable>
+      <span className="rg-anchor">
+        <Icon name="anchor" size={13} color="var(--rg-success)" />
+        Anchored in Jira at #{anchor.seq}
+      </span>
+    </Tooltip>
+  );
+}
+
+/** Prominent explanation when verification fails (hash mismatch, truncation, anchor mismatch...). */
+export function LedgerIntegrityBanner({ verification }) {
+  if (!verification || verification.valid) return null;
+  const at = verification.brokenAt;
+  const reason = verification.reason;
+  return (
+    <div style={{ marginBottom: 12 }}>
+      <Banner tone="danger" title={at != null ? `Ledger integrity check failed at event #${at}` : 'Ledger integrity check failed'}>
+        {reason ? <span className="rg-strong rg-break" style={{ display: 'block', marginBottom: 2 }}>{reason}</span> : null}
+        {at != null
+          ? `Events from #${at} onwards cannot be trusted. Investigate before using this ECO as audit evidence.`
+          : 'The stored chain does not match its Jira anchor: events may have been removed or rewritten. Investigate before using this ECO as audit evidence.'}
+      </Banner>
+    </div>
+  );
+}
+
+/** Anchor + head hash row shown above a ledger timeline. */
+export function LedgerStatusRow({ verification, anchor }) {
+  if (!verification && !anchor) return null;
+  const head = verification?.headHash;
+  return (
+    <div className="rg-ledger-status">
+      <AnchorBadge anchor={anchor} verification={verification} />
+      {head ? (
+        <Tooltip content={`Head hash ${head}`} focusable>
+          <span className="rg-ledger-hash">
+            <Icon name="hash" size={10} /> head {shortHash(head)}
+          </span>
+        </Tooltip>
+      ) : null}
+    </div>
+  );
+}
+
 export function LedgerTimeline({ events = [], verification, people = {} }) {
   if (!events.length) return <p className="rg-muted rg-small">No ledger events recorded yet. Every analysis, approval and gate decision is appended here as a hash-chained event.</p>;
   const broken = verification && !verification.valid ? verification.brokenAt : null;
@@ -279,33 +381,39 @@ export function LedgerTimeline({ events = [], verification, people = {} }) {
   return (
     <ol className="rg-ledger" aria-label="Audit ledger events, newest first">
       {sorted.map((e, i) => {
-        const m = EVENT_META[e.type] || { icon: 'info', color: '#8590A2', label: e.type };
+        const m = EVENT_META[e.type] || { icon: 'info', color: '#8590A2', label: String(e.type || 'Event').replace(/_/g, ' ').toLowerCase() };
         const isBroken = broken != null && e.seq >= broken;
+        const actor = e.actorName || people[e.actorAccountId];
         return (
           <li key={e.seq} className={cx(isBroken && 'rg-ledger--broken')} style={{ animationDelay: `${Math.min(i, 10) * 40}ms` }}>
             <span className="rg-ledger-icon" style={{ borderColor: isBroken ? undefined : m.color }}>
-              <Icon name={m.icon} size={14} color={isBroken ? 'var(--rg-danger)' : m.color} />
+              <Icon name={isBroken ? 'alert' : m.icon} size={14} color={isBroken ? 'var(--rg-danger)' : m.color} />
             </span>
             <div className="rg-ledger-body">
               <div className="rg-ledger-head">
-                <span className="rg-ledger-type" style={{ color: m.color }}>{e.type}</span>
+                <span className="rg-ledger-type">{m.label}</span>
+                <span className="rg-ledger-code">{e.type}</span>
                 <span className="rg-muted rg-small">#{e.seq}</span>
                 <span className="rg-muted rg-small">{formatDate(e.ts, true)}</span>
-                {isBroken && e.seq === broken ? <Lozenge tone="danger">hash mismatch</Lozenge> : null}
+                {isBroken ? (
+                  <Lozenge tone="danger" icon="alert">
+                    {e.seq === broken ? 'hash mismatch' : 'untrusted'}
+                  </Lozenge>
+                ) : null}
               </div>
-              <div style={{ fontSize: 13, margin: '2px 0 4px' }}>{e.summary}</div>
+              <div className="rg-ledger-summary">{e.summary}</div>
               <div className="rg-row-wrap" style={{ gap: 6 }}>
-                <Tooltip content={`hash ${e.hash}`}>
-                  <span className="rg-ledger-hash" tabIndex={0}>
-                    <Icon name="hash" size={10} /> {String(e.hash || '').slice(0, 10)}
+                <Tooltip content={`Event hash ${e.hash}`} focusable>
+                  <span className="rg-ledger-hash">
+                    <Icon name="hash" size={10} /> {shortHash(e.hash)}
                   </span>
                 </Tooltip>
-                <Tooltip content={`prev ${e.prevHash}`}>
-                  <span className="rg-ledger-hash" tabIndex={0}>
-                    ← {String(e.prevHash || '').slice(0, 10)}
+                <Tooltip content={`Previous hash ${e.prevHash}`} focusable>
+                  <span className="rg-ledger-hash">
+                    <span aria-hidden>←</span> {shortHash(e.prevHash)}
                   </span>
                 </Tooltip>
-                {e.actorName || people[e.actorAccountId] ? <span className="rg-small rg-muted">by {e.actorName || people[e.actorAccountId]}</span> : null}
+                {actor ? <span className="rg-small rg-muted">by {actor}</span> : null}
               </div>
             </div>
           </li>

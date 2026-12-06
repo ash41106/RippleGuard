@@ -1,5 +1,5 @@
 import Icon from '../shared/components/Icon.jsx';
-import { Avatar, Banner, Button, Card, Chip, EmptyState, ErrorState, ExtLink, Lozenge, Skeleton, Table, Tooltip, formatDate } from '../shared/components/ui.jsx';
+import { Banner, Button, Card, Chip, EmptyState, ErrorState, ExtLink, Lozenge, Skeleton, Table, Tooltip, formatDate } from '../shared/components/ui.jsx';
 import BlastRadiusGraph from '../shared/components/BlastRadiusGraph.jsx';
 import {
   ClassCard,
@@ -7,10 +7,11 @@ import {
   DOC_KIND_LABEL,
   FactorBars,
   FactorStack,
+  LedgerIntegrityBanner,
+  LedgerStatusRow,
   LedgerTimeline,
   LOCATION_LABEL,
-  NODE_TYPES,
-  PersonInline,
+  NodeGlyph,
   RecommendationChip,
   REC_STYLE,
   StatusDot,
@@ -37,6 +38,28 @@ export function NeedsAnalysis({ onRun, busy }) {
   );
 }
 
+/** Items the viewer is not allowed to see (viewer redaction, ARCHITECTURE §6c). */
+export function restrictedTotal(restricted) {
+  if (!restricted || typeof restricted !== 'object') return 0;
+  return ['documents', 'tickets', 'conflicts'].reduce((s, k) => s + (Number(restricted[k]) || 0), 0);
+}
+export function RestrictedBanner({ restricted }) {
+  const total = restrictedTotal(restricted);
+  if (!total) return null;
+  const parts = [
+    [restricted.documents, 'document', 'documents'],
+    [restricted.tickets, 'ticket', 'tickets'],
+    [restricted.conflicts, 'conflicting ECO', 'conflicting ECOs'],
+  ]
+    .filter(([n]) => Number(n) > 0)
+    .map(([n, one, many]) => `${n} ${Number(n) === 1 ? one : many}`);
+  return (
+    <Banner tone="info" icon="eyeOff" title={`${total} item${total === 1 ? ' is' : 's are'} hidden because you don't have permission to view ${total === 1 ? 'it' : 'them'}. The risk score still includes ${total === 1 ? 'it' : 'them'}.`}>
+      Hidden: {parts.join(', ')}. Ask a Jira or Confluence admin for access if you need to review {total === 1 ? 'it' : 'them'}.
+    </Banner>
+  );
+}
+
 /* ═════════════════════════ 1. Radar ═════════════════════════ */
 export function RadarTab({ analysis }) {
   const { impacts = {}, sources = {}, warnings = [] } = analysis;
@@ -57,6 +80,7 @@ export function RadarTab({ analysis }) {
 
   return (
     <div className="rg-stack-16">
+      <RestrictedBanner restricted={analysis.restricted} />
       {conflicts.length ? (
         <Banner tone="discovery" title={`Conflicting ECO${conflicts.length > 1 ? 's' : ''} on the same part${conflicts.length > 1 ? 's' : ''}`}>
           {conflicts.map((c, i) => (
@@ -81,7 +105,9 @@ export function RadarTab({ analysis }) {
                 <ul className="rg-list">
                   {docs.map((d) => (
                     <li key={d.id} style={{ alignItems: 'flex-start' }}>
-                      <span className="rg-chip-dot" style={{ background: NODE_TYPES.document.color, marginTop: 6 }} aria-hidden />
+                      <span style={{ marginTop: 3, display: 'inline-flex' }}>
+                        <NodeGlyph type="document" size={12} />
+                      </span>
                       <div style={{ minWidth: 0, flex: 1 }}>
                         <ExtLink href={d.url} className="rg-strong">
                           {d.title}
@@ -117,7 +143,9 @@ export function RadarTab({ analysis }) {
                 <ul className="rg-list">
                   {tickets.map((t) => (
                     <li key={t.key} style={{ alignItems: 'flex-start' }}>
-                      <span className="rg-chip-dot" style={{ background: NODE_TYPES.ticket.color, marginTop: 6 }} aria-hidden />
+                      <span style={{ marginTop: 3, display: 'inline-flex' }}>
+                        <NodeGlyph type="ticket" size={12} />
+                      </span>
                       <div style={{ minWidth: 0, flex: 1 }}>
                         <ExtLink href={t.url} className="rg-strong">
                           {t.key}
@@ -148,11 +176,11 @@ export function RadarTab({ analysis }) {
             icon="sparkle"
             actions={
               analysis.narrativeSource === 'llm' ? (
-                <Tooltip content="Written by Forge LLM from the deterministic analysis. Scores are never AI-generated.">
+                <Tooltip content="Written by Forge LLM from the deterministic analysis. Scores are never AI-generated." focusable>
                   <Lozenge tone="discovery" icon="sparkle">AI</Lozenge>
                 </Tooltip>
               ) : (
-                <Tooltip content="Deterministic template (AI narratives off or unavailable)">
+                <Tooltip content="Deterministic template (AI narratives off or unavailable)" focusable>
                   <Lozenge>Template</Lozenge>
                 </Tooltip>
               )
@@ -167,7 +195,7 @@ export function RadarTab({ analysis }) {
                 <div className="rg-count" key={c.label}>
                   <b>{c.value}</b>
                   <span>
-                    <span className="rg-chip-dot" style={{ background: NODE_TYPES[c.type].color, width: 6, height: 6 }} aria-hidden />
+                    <NodeGlyph type={c.type} size={10} />
                     {c.label}
                   </span>
                 </div>
@@ -201,7 +229,7 @@ export function RadarTab({ analysis }) {
           <Card flat sunken>
             <div className="rg-section-title">Sources</div>
             <div className="rg-sources">
-              <Tooltip content={twg.detail || 'Teamwork Graph curated queries'}>
+              <Tooltip content={twg.detail || 'Teamwork Graph curated queries'} focusable>
                 <Chip outline>
                   <StatusDot status={twg.status === 'ok' ? 'ok' : twg.status === 'error' ? 'error' : twg.status === 'empty' ? 'warn' : 'skipped'} />
                   Teamwork Graph: <Lozenge tone={twgTone}>{twg.status || 'skipped'}</Lozenge>
@@ -247,6 +275,12 @@ export function RiskTab({ analysis }) {
             </div>
             <p className="rg-small rg-subtle" style={{ margin: '4px 0 12px' }}>
               Explainable by design: the score is the sum of the rule-based factors below (each capped), clamped to 0–100. Bands: &lt;25 low · &lt;50 medium · &lt;75 high · else critical.
+              {restrictedTotal(analysis.restricted) ? (
+                <>
+                  {' '}
+                  <b>It also counts {restrictedTotal(analysis.restricted)} item{restrictedTotal(analysis.restricted) === 1 ? '' : 's'} you don't have permission to view.</b>
+                </>
+              ) : null}
             </p>
             <FactorStack factors={risk.factors || []} />
           </div>
@@ -279,139 +313,7 @@ export function RiskTab({ analysis }) {
   );
 }
 
-/* ═════════════════════════ 3. Approvals & Gate ═════════════════════════ */
-export function ApprovalsTab({ analysis, approvals = [], gate, busy, onCreate, gatedStatuses }) {
-  const depts = analysis.departments || [];
-  const required = depts.filter((d) => d.required);
-  const optional = depts.filter((d) => !d.required);
-  const ready = gate?.state === 'ready';
-  const reasons = gate?.reasons || [];
-  const blocking = reasons.filter((r) => !/^warning/i.test(r));
-  const warn = reasons.filter((r) => /^warning/i.test(r));
-  const statuses = gatedStatuses?.length ? gatedStatuses : ['Ready for Production', 'Released', 'Done'];
-  const done = approvals.filter((a) => a.done).length;
-
-  return (
-    <div className="rg-stack-16">
-      <Card accent={ready ? 'success' : 'danger'}>
-        <div className="rg-row" style={{ alignItems: 'flex-start', gap: 12 }}>
-          <span
-            style={{ width: 40, height: 40, borderRadius: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', background: ready ? 'var(--rg-success-bg)' : 'var(--rg-danger-bg)', flex: 'none' }}
-            aria-hidden
-          >
-            <Icon name={ready ? 'unlock' : 'lock'} size={20} color={ready ? 'var(--rg-success)' : 'var(--rg-danger)'} />
-          </span>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <h3 style={{ fontSize: 16 }}>{ready ? 'Release gate open' : 'Release gate blocked'}</h3>
-            <p className="rg-small rg-subtle" style={{ marginTop: 2 }}>
-              {ready ? 'All required approvals are done. This ECO can move to ' : 'The RippleGuard workflow validator will stop transitions to '}
-              {statuses.map((s, i) => (
-                <span key={s}>
-                  {i ? ', ' : ''}
-                  <b>{s}</b>
-                </span>
-              ))}
-              {ready ? '.' : ' until every item below is resolved.'}
-            </p>
-            {blocking.length ? (
-              <ul className="rg-list" style={{ marginTop: 8 }}>
-                {blocking.map((r) => (
-                  <li key={r} style={{ padding: '6px 0', fontSize: 13 }}>
-                    <Icon name="x" size={14} color="var(--rg-danger)" />
-                    {r}
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-            {warn.length ? (
-              <ul className="rg-list" style={{ marginTop: 4 }}>
-                {warn.map((r) => (
-                  <li key={r} style={{ padding: '6px 0', fontSize: 13 }}>
-                    <Icon name="alert" size={14} color="var(--rg-discovery)" />
-                    <span>{r}</span>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-          </div>
-        </div>
-      </Card>
-
-      <Card
-        title="Approval sub-tasks"
-        icon="approvals"
-        subtitle={approvals.length ? `${done} of ${approvals.length} done` : 'Not created yet'}
-        actions={
-          approvals.length ? (
-            <div className="rg-progress" style={{ width: 120 }} aria-label={`${done} of ${approvals.length} approvals done`} role="progressbar" aria-valuenow={done} aria-valuemin={0} aria-valuemax={approvals.length}>
-              <span style={{ width: `${(done / approvals.length) * 100}%`, background: 'var(--rg-success-bold)' }} />
-            </div>
-          ) : null
-        }
-      >
-        {approvals.length ? (
-          <ul className="rg-list">
-            {approvals.map((a) => (
-              <li key={a.key}>
-                <Icon name={a.done ? 'check' : 'clock'} size={16} color={a.done ? 'var(--rg-success)' : 'var(--rg-text-subtlest)'} />
-                <ExtLink href={a.url || `/browse/${a.key}`} className="rg-strong">
-                  {a.key}
-                </ExtLink>
-                <span style={{ flex: 1, minWidth: 0, fontSize: 13 }}>{a.departmentLabel}</span>
-                <PersonInline person={a.assignee} />
-                <Lozenge tone={a.done ? 'success' : /progress|review/i.test(a.status || '') ? 'info' : 'neutral'}>{a.status}</Lozenge>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <EmptyState
-            compact
-            icon="users"
-            title="No approval sub-tasks yet"
-            description={`RippleGuard will create ${required.length} sub-task${required.length === 1 ? '' : 's'}, one per required department, assigned to the approvers below.`}
-            actions={
-              <Button variant="primary" icon="users" loading={busy === 'approvals'} onClick={onCreate}>
-                Create approvals
-              </Button>
-            }
-          />
-        )}
-      </Card>
-
-      <Card title="Departments" icon="users" subtitle={`${required.length} required · ${optional.length} optional`}>
-        <ul className="rg-list">
-          {[...required, ...optional].map((d) => (
-            <li key={d.id} style={{ alignItems: 'flex-start', opacity: d.required ? 1 : 0.8 }}>
-              <Avatar name={d.approver?.displayName} size={32} />
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div className="rg-row-wrap" style={{ gap: 6 }}>
-                  <span className="rg-strong">{d.label}</span>
-                  <Lozenge tone={d.required ? 'danger' : 'neutral'}>{d.required ? 'required' : 'optional'}</Lozenge>
-                </div>
-                <div className="rg-small rg-subtle" style={{ marginTop: 2 }}>{d.reason}</div>
-                <div className="rg-small rg-muted" style={{ marginTop: 2 }}>
-                  {d.approver ? (
-                    <>
-                      Approver <b className="rg-subtle">{d.approver.displayName}</b>
-                      {d.approver.source ? ` · via ${String(d.approver.source).replace(/-/g, ' ')}` : ''}
-                    </>
-                  ) : (
-                    'No approver configured: set one in RippleGuard settings'
-                  )}
-                </div>
-              </div>
-              <Tooltip content="Typical lead time for this department">
-                <Chip outline>
-                  <Icon name="clock" size={12} /> {d.leadDays}d
-                </Chip>
-              </Tooltip>
-            </li>
-          ))}
-        </ul>
-      </Card>
-    </div>
-  );
-}
+/* ═════════════════════════ 3. Approvals & Gate: see ApprovalsTab.jsx ═════════════════════════ */
 
 /* ═════════════════════════ 4. Disposition ═════════════════════════ */
 export function DispositionTab({ analysis }) {
@@ -480,9 +382,11 @@ export function DispositionTab({ analysis }) {
 }
 
 /* ═════════════════════════ 5. Compliance & Audit ═════════════════════════ */
-export function ComplianceTab({ analysis, ledger, ledgerLoading, onRefreshLedger, onRun, busy }) {
+export function ComplianceTab({ analysis, ledger, ledgerLoading, onRefreshLedger, onRun, busy, ledgerSummary, approvals = [] }) {
   const rows = analysis?.compliance || [];
   const met = rows.filter((r) => r.status === 'met').length;
+  const verification = ledger?.verification || null;
+  const anchor = verification?.anchor ?? ledger?.anchor ?? ledgerSummary?.anchor ?? null;
   return (
     <div className="rg-stack-16">
       {analysis ? (
@@ -551,7 +455,7 @@ export function ComplianceTab({ analysis, ledger, ledgerLoading, onRefreshLedger
         subtitle="Each event is SHA-256 hash-chained to the previous one; editing any past event breaks the chain."
         actions={
           <>
-            {ledger?.verification ? <VerificationBadge verification={ledger.verification} /> : null}
+            {verification ? <VerificationBadge verification={verification} /> : null}
             <Button size="sm" variant="subtle" iconOnly icon="refresh" label="Re-verify ledger" loading={ledgerLoading} onClick={onRefreshLedger} />
           </>
         }
@@ -572,14 +476,9 @@ export function ComplianceTab({ analysis, ledger, ledgerLoading, onRefreshLedger
           <ErrorState compact title="Could not load the ledger" error={ledger.error} onRetry={onRefreshLedger} />
         ) : ledger ? (
           <>
-            {ledger.verification && !ledger.verification.valid ? (
-              <div style={{ marginBottom: 12 }}>
-                <Banner tone="danger" title={`Ledger integrity check failed at event #${ledger.verification.brokenAt}`}>
-                  An event was modified or removed after it was recorded. Events from #{ledger.verification.brokenAt} onwards cannot be trusted. Investigate before using this ECO as audit evidence.
-                </Banner>
-              </div>
-            ) : null}
-            <LedgerTimeline events={ledger.events || []} verification={ledger.verification} people={peopleIndex(analysis)} />
+            <LedgerIntegrityBanner verification={verification} />
+            <LedgerStatusRow verification={verification} anchor={anchor} />
+            <LedgerTimeline events={ledger.events || []} verification={verification} people={peopleIndex(analysis, approvals)} />
           </>
         ) : null}
       </Card>
@@ -587,9 +486,13 @@ export function ComplianceTab({ analysis, ledger, ledgerLoading, onRefreshLedger
   );
 }
 
-function peopleIndex(analysis) {
+function peopleIndex(analysis, approvals = []) {
   const map = {};
   (analysis?.impacts?.people || []).forEach((p) => (map[p.accountId] = p.displayName));
   (analysis?.departments || []).forEach((d) => d.approver && (map[d.approver.accountId] = d.approver.displayName));
+  approvals.forEach((a) => {
+    if (a.assignee?.accountId) map[a.assignee.accountId] = a.assignee.displayName;
+    if (a.signedBy?.accountId && a.signedBy.displayName) map[a.signedBy.accountId] = a.signedBy.displayName;
+  });
   return map;
 }

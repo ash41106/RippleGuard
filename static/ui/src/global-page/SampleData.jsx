@@ -6,6 +6,15 @@ import { StatusDot } from '../shared/components/domain.jsx';
 import { PageHead } from './common.jsx';
 
 const countOf = (v) => (Array.isArray(v) ? v.length : Number(v) || 0);
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const NO_PERMISSION = 'Only Jira administrators (or the person who loaded the sample) can load or reset sample data';
+
+/** A kept/deleted entry may be a key string, a { key | title | id, reason } object, or a count. */
+function itemLabel(it) {
+  if (it == null) return '';
+  if (typeof it !== 'object') return String(it);
+  return it.key || it.title || it.id || '';
+}
 
 const SEED_STEPS = [
   'Creating Confluence pages: SOP-ASM-014, WI-TST-022, BOM Rev C, SPEC-ELC-031',
@@ -36,6 +45,7 @@ export default function SampleData({ onChanged }) {
   const [seeded, setSeeded] = useState(null);
   const [resetOpen, setResetOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [resetResult, setResetResult] = useState(null);
   const timer = useRef(null);
 
   const loadStatus = async () => {
@@ -61,6 +71,7 @@ export default function SampleData({ onChanged }) {
   const seed = async () => {
     setSeeding(true);
     setSeeded(null);
+    setResetResult(null);
     setStep(0);
     timer.current = setInterval(() => setStep((s) => Math.min(SEED_STEPS.length - 1, s + 1)), 900);
     try {
@@ -80,8 +91,15 @@ export default function SampleData({ onChanged }) {
   const reset = async () => {
     setResetting(true);
     try {
-      const res = await invoke('page.resetSample');
-      toast.push({ title: 'Sample data removed', body: `Deleted ${res.deleted?.pages ?? 0} pages and ${res.deleted?.issues ?? 0} issues.` });
+      const res = (await invoke('page.resetSample')) || {};
+      const keptN = countOf(res.kept?.pages) + countOf(res.kept?.issues);
+      const warnN = res.warnings?.length || 0;
+      toast.push({
+        tone: keptN || warnN ? 'warning' : undefined,
+        title: keptN ? 'Sample data partly removed' : 'Sample data removed',
+        body: `Deleted ${plural(countOf(res.deleted?.pages), 'page')} and ${plural(countOf(res.deleted?.issues), 'issue')}.${keptN ? ` Kept ${plural(keptN, 'item')}.` : ''}`,
+      });
+      setResetResult(res);
       setSeeded(null);
       setResetOpen(false);
       loadStatus();
@@ -95,6 +113,10 @@ export default function SampleData({ onChanged }) {
 
   const manifest = status.data?.manifest;
   const isSeeded = !!status.data?.seeded;
+  // v2: canManage = Jira admin or the person who seeded; seeding itself is admin-only (§5).
+  const canManage = status.data ? status.data.canManage !== false : true;
+  const canSeed = canManage && status.data?.isAdmin !== false;
+  const seedBlocked = !status.loading && status.data && !canSeed;
   const ecoKey = seeded?.ecoKey || manifest?.ecoKey || 'the sample ECO';
   const ecoUrl = seeded?.ecoUrl || manifest?.ecoUrl;
   const pct = seeding ? Math.round((Math.min(step + 1, SEED_STEPS.length) / (SEED_STEPS.length + 1)) * 100) : seeded ? 100 : 0;
@@ -112,6 +134,17 @@ export default function SampleData({ onChanged }) {
               <p className="rg-subtle" style={{ marginTop: 4 }}>
                 Created {countOf(seeded.created?.pages)} Confluence pages, {countOf(seeded.created?.tickets)} tickets and {countOf(seeded.created?.ecos)} ECOs.
               </p>
+              {seeded.warnings?.length ? (
+                <div style={{ marginTop: 12 }}>
+                  <Banner tone="warning" title={`Loaded with ${plural(seeded.warnings.length, 'warning')}`}>
+                    <ul className="rg-warn-list">
+                      {seeded.warnings.map((w, i) => (
+                        <li key={i} className="rg-break">{w}</li>
+                      ))}
+                    </ul>
+                  </Banner>
+                </div>
+              ) : null}
               <div className="rg-row-wrap" style={{ marginTop: 12 }}>
                 <Button variant="primary" iconAfter="external" onClick={() => navigateTo(`/browse/${ecoKey}`)}>
                   Open {ecoKey}
@@ -134,6 +167,8 @@ export default function SampleData({ onChanged }) {
           </ol>
         </Card>
       ) : null}
+
+      {resetResult ? <ResetResult result={resetResult} onDismiss={() => setResetResult(null)} /> : null}
 
       <Card>
         <div className="rg-row-wrap" style={{ gap: 20, alignItems: 'flex-start' }}>
@@ -174,9 +209,22 @@ export default function SampleData({ onChanged }) {
                 <Field label="JSM service desk (optional)" htmlFor="sd-desk">
                   <Select id="sd-desk" value={sel.serviceDeskId} disabled={seeding} onChange={(e) => setSel((s) => ({ ...s, serviceDeskId: e.target.value }))} options={[{ value: '', label: 'None: skip the supplier request' }, ...opts.desks.map((d) => ({ value: d.id, label: `${d.projectName} (${d.projectKey})` }))]} />
                 </Field>
-                <Button variant="primary" size="lg" icon="database" loading={seeding} disabled={!sel.projectKey || !sel.spaceId} onClick={seed}>
+                <Button
+                  variant="primary"
+                  size="lg"
+                  icon={seedBlocked ? 'lock' : 'database'}
+                  loading={seeding}
+                  disabled={!sel.projectKey || !sel.spaceId || seedBlocked}
+                  aria-describedby={seedBlocked ? 'sd-perm' : undefined}
+                  onClick={seed}
+                >
                   {isSeeded ? 'Load sample data again' : 'Load sample data'}
                 </Button>
+                {seedBlocked ? (
+                  <p id="sd-perm" className="rg-help rg-perm-note">
+                    <Icon name="lock" size={12} /> {NO_PERMISSION}.
+                  </p>
+                ) : null}
               </div>
             )}
           </div>
@@ -204,7 +252,15 @@ export default function SampleData({ onChanged }) {
           icon="database"
           actions={
             isSeeded ? (
-              <Button size="sm" variant="danger" icon="trash" onClick={() => setResetOpen(true)}>
+              <Button
+                size="sm"
+                variant="danger"
+                icon={canManage ? 'trash' : 'lock'}
+                disabled={!canManage}
+                title={canManage ? undefined : NO_PERMISSION}
+                aria-describedby={canManage ? undefined : 'sd-reset-perm'}
+                onClick={() => setResetOpen(true)}
+              >
                 Reset sample data
               </Button>
             ) : null
@@ -241,6 +297,11 @@ export default function SampleData({ onChanged }) {
                     </ExtLink>
                   ))}
                 </div>
+              ) : null}
+              {!canManage ? (
+                <p id="sd-reset-perm" className="rg-help rg-perm-note">
+                  <Icon name="lock" size={12} /> {NO_PERMISSION}.
+                </p>
               ) : null}
             </div>
           ) : (
@@ -281,6 +342,82 @@ export default function SampleData({ onChanged }) {
         </div>
       </Modal>
     </div>
+  );
+}
+
+/** Outcome of a reset: what was deleted, what was kept (and why), and any warnings. */
+function ResetResult({ result, onDismiss }) {
+  const keptPages = result.kept?.pages;
+  const keptIssues = result.kept?.issues;
+  const keptN = countOf(keptPages) + countOf(keptIssues);
+  const warnings = result.warnings || [];
+  const list = (items, kind) =>
+    Array.isArray(items)
+      ? items.map((it, i) => {
+          const label = itemLabel(it);
+          const isIssue = kind === 'issue' && /^[A-Z][A-Z0-9_]*-\d+$/.test(label);
+          return (
+            <li key={`${kind}-${label}-${i}`} className="rg-break">
+              <Icon name={kind === 'issue' ? 'ticket' : 'doc'} size={13} />{' '}
+              {isIssue ? (
+                <ExtLink href={(typeof it === 'object' && it.url) || `/browse/${label}`} className="rg-strong">
+                  {label}
+                </ExtLink>
+              ) : typeof it === 'object' && it.url ? (
+                <ExtLink href={it.url} className="rg-strong">
+                  {label || 'Page'}
+                </ExtLink>
+              ) : (
+                <span className="rg-strong">{label || kind}</span>
+              )}
+              {typeof it === 'object' && it.reason ? <span className="rg-subtle"> · {it.reason}</span> : null}
+            </li>
+          );
+        })
+      : [];
+  return (
+    <Card
+      accent={keptN || warnings.length ? 'warning' : 'success'}
+      className="rg-slide-up"
+      title={keptN ? 'Sample data partly removed' : 'Sample data removed'}
+      icon={keptN || warnings.length ? 'alert' : 'check'}
+      actions={<Button size="sm" variant="subtle" icon="x" iconOnly label="Dismiss reset result" onClick={onDismiss} />}
+    >
+      <p>
+        Deleted {plural(countOf(result.deleted?.pages), 'Confluence page')} and {plural(countOf(result.deleted?.issues), 'Jira issue')}.
+      </p>
+      {keptN ? (
+        <div style={{ marginTop: 12 }}>
+          <div className="rg-section-title" style={{ marginBottom: 6 }}>
+            Kept ({keptN})
+          </div>
+          <p className="rg-help" style={{ marginBottom: 6 }}>
+            These items were not deleted, usually because someone changed them after they were loaded or you can't delete them. RippleGuard data for an issue is removed only once the issue itself is deleted.
+          </p>
+          {Array.isArray(keptPages) || Array.isArray(keptIssues) ? (
+            <ul className="rg-warn-list">
+              {list(keptIssues, 'issue')}
+              {list(keptPages, 'page')}
+            </ul>
+          ) : (
+            <p className="rg-small">
+              {plural(countOf(keptIssues), 'issue')} and {plural(countOf(keptPages), 'page')} kept.
+            </p>
+          )}
+        </div>
+      ) : null}
+      {warnings.length ? (
+        <div style={{ marginTop: 12 }}>
+          <Banner tone="warning" title={plural(warnings.length, 'warning')}>
+            <ul className="rg-warn-list">
+              {warnings.map((w, i) => (
+                <li key={i} className="rg-break">{typeof w === 'string' ? w : w?.message || JSON.stringify(w)}</li>
+              ))}
+            </ul>
+          </Banner>
+        </div>
+      ) : null}
+    </Card>
   );
 }
 

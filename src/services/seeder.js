@@ -194,6 +194,7 @@ const ECO_PROFILE = {
  * @returns {Promise<{ created: { pages, tickets, ecos }, ecoKey, ecoUrl, warnings }>}
  */
 export async function seedSample(input, accountId) {
+  if (!(await jira.isJiraAdmin())) throw new AppError(ErrorCodes.FORBIDDEN, 'Only Jira administrators can create sample data.');
   const projectKey = String(input?.projectKey || '').trim().toUpperCase();
   if (!/^[A-Z][A-Z0-9_]+$/.test(projectKey)) throw new AppError(ErrorCodes.VALIDATION, 'Choose a Jira project for the sample data.');
   const existing = await getSampleManifest();
@@ -209,7 +210,7 @@ export async function seedSample(input, accountId) {
   const stdType = jira.pickStandardType(types);
   if (!stdType) throw new AppError(ErrorCodes.VALIDATION, `You cannot create work items in ${projectKey}.`);
 
-  const manifest = { projectKey, spaceId: input?.spaceId || null, serviceDeskId: input?.serviceDeskId || null, accountId, createdAt: new Date().toISOString(), pages: [], issues: [], ecoKey: null, conflictKey: null, supplierKey: null };
+  const manifest = { projectKey, spaceId: input?.spaceId || null, serviceDeskId: input?.serviceDeskId || null, accountId, seededBy: accountId || null, createdAt: new Date().toISOString(), pages: [], issues: [], ecoKey: null, conflictKey: null, supplierKey: null };
   const warnings = [];
   const created = { pages: [], tickets: [], ecos: [] };
 
@@ -339,13 +340,19 @@ export async function seedSample(input, accountId) {
 
 /* ---------------------------------------------------------------- reset */
 
-export async function resetSample() {
+export async function resetSample(accountId) {
   const manifest = await getSampleManifest();
-  if (!manifest) return { deleted: { pages: 0, issues: 0 }, warnings: ['No sample data to reset.'] };
+  if (!manifest) return { deleted: { pages: 0, issues: 0 }, kept: { pages: 0, issues: 0 }, warnings: ['No sample data to reset.'] };
+  const isAdmin = await jira.isJiraAdmin();
+  if (!isAdmin && !(accountId && manifest.seededBy === accountId)) {
+    throw new AppError(ErrorCodes.FORBIDDEN, 'Only Jira administrators or the person who created the sample data can remove it.');
+  }
   const config = await getConfig();
   const warnings = [];
-  let issues = 0;
-  let pages = 0;
+  const gone = (err) => err?.status === 404;
+  const deleted = { pages: 0, issues: 0 };
+  const keptIssues = [];
+  const keptPages = [];
 
   const issueKeys = (manifest.issues || []).map((i) => normalizeIssueKey(i.key)).filter(Boolean);
   // Linked fallback approval tasks are not sub-tasks: delete them explicitly.
@@ -355,7 +362,7 @@ export async function resetSample() {
       for (const a of approvals.filter((x) => x.linked)) {
         try {
           await jira.deleteIssue('user', a.key);
-          issues++;
+          deleted.issues++;
         } catch (err) {
           warnings.push(`Could not delete ${a.key}: ${err.message}`);
         }
@@ -365,41 +372,52 @@ export async function resetSample() {
     }
   }
   const reportPages = [];
-  for (const key of issueKeys) {
-    for (const r of await getReports(key)) reportPages.push({ id: r.pageId, title: r.title });
-  }
+  for (const key of issueKeys) for (const r of await getReports(key)) reportPages.push({ id: r.pageId, title: r.title });
+
+  const deletedKeys = [];
   for (const key of issueKeys.slice().reverse()) {
     try {
       await jira.deleteIssue('user', key);
-      issues++;
+      deleted.issues++;
+      deletedKeys.push(key);
     } catch (err) {
-      if (err.status === 404) continue;
-      warnings.push(`Could not delete ${key}: ${err.message}`);
+      if (gone(err)) deletedKeys.push(key);
+      else {
+        keptIssues.push(key);
+        warnings.push(`Could not delete ${key}: ${err.message}`);
+      }
     }
   }
-  const pageList = [...reportPages, ...(manifest.pages || []).slice().reverse()];
-  for (const p of pageList) {
+  for (const p of [...reportPages, ...(manifest.pages || []).slice().reverse()]) {
     try {
       await confluence.deletePage('user', p.id);
-      pages++;
+      deleted.pages++;
     } catch (err) {
-      if (err.status === 404) continue;
+      if (gone(err)) continue;
+      keptPages.push(String(p.id));
       warnings.push(`Could not delete page "${p.title}": ${err.message}`);
     }
   }
-  for (const key of issueKeys) {
+  // RippleGuard data (ledger, analysis, holds) is removed only for issues that are really gone.
+  for (const key of deletedKeys) {
     try {
       await deleteEcoData(key);
     } catch (err) {
       logError('reset.kvs', err, { key });
     }
   }
-  await deleteSampleManifest();
-  log('reset.done', { issues, pages });
-  return { deleted: { pages, issues }, warnings };
+  if (keptIssues.length || keptPages.length) {
+    await setSampleManifest({
+      ...manifest,
+      issues: (manifest.issues || []).filter((i) => keptIssues.includes(normalizeIssueKey(i.key))),
+      pages: (manifest.pages || []).filter((p) => keptPages.includes(String(p.id)))
+    });
+  } else await deleteSampleManifest();
+  log('reset.done', { deleted, keptIssues: keptIssues.length, keptPages: keptPages.length });
+  return { deleted, kept: { pages: keptPages.length, issues: keptIssues.length }, warnings };
 }
 
-export async function getSampleStatus() {
-  const manifest = await getSampleManifest();
-  return { seeded: !!manifest, manifest: manifest || null };
+export async function getSampleStatus(accountId) {
+  const [manifest, isAdmin] = await Promise.all([getSampleManifest(), jira.isJiraAdmin()]);
+  return { seeded: !!manifest, manifest: manifest || null, isAdmin, canManage: isAdmin || (!!accountId && manifest?.seededBy === accountId) };
 }

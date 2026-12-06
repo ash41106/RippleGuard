@@ -19,7 +19,10 @@ import { ECO_ISSUE } from './fixtures/sample.js';
 // ---------------------------------------------------------------- config
 
 test('DEFAULT_CONFIG matches the contract and is frozen', () => {
-  assert.equal(DEFAULT_CONFIG.partNumberPattern, '\\b[A-Z]{1,5}-?[A-Z]?\\d{2,6}[A-Z]?(?:-[A-Z0-9]{1,4})?\\b');
+  const re = new RegExp(DEFAULT_CONFIG.partNumberPattern, 'gi');
+  for (const p of ['BC-X200', 'SCR-M3-08', 'STM32F103C8T6', '100-12345-01', 'CM-21700-13S4P', '6205-2RS']) {
+    assert.ok(`see ${p} now`.match(re)?.includes(p), p);
+  }
   assert.deepEqual(DEFAULT_CONFIG.ecoDetection.labels, ['eco', 'rippleguard']);
   assert.deepEqual(DEFAULT_CONFIG.gatedStatuses, ['Ready for Production', 'Released', 'Done', 'Closed', 'Implemented']);
   assert.equal(DEFAULT_CONFIG.departments.regulatory.leadDays, 10);

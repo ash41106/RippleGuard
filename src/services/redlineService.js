@@ -4,6 +4,7 @@
 import { buildRedline } from '../domain/index.js';
 import { AppError, ErrorCodes, mapLimitSettled, log, logError } from './http.js';
 import * as confluence from './confluence.js';
+import { visiblePageIds } from './visibility.js';
 import { getAnalysis, getRedlineMap, setRedlineMap, appendLedgerSafe } from './storage.js';
 
 const REDLINE_KINDS = new Set(['sop', 'work-instruction', 'bom', 'test-procedure', 'spec']);
@@ -39,9 +40,14 @@ export async function postRedlines({ issueKey, accountId = null, as = 'user', pa
   const posted = [];
   const skipped = [];
 
+  // Only touch pages the requesting person may see (user mode) or edit (autopilot); never echo other titles.
+  const visible = as === 'user' ? await visiblePageIds('user', candidates.map((d) => d.id)) : null;
   const results = await mapLimitSettled(candidates, 3, async (doc) => {
-    if (as === 'app' && accountId && !(await confluence.canUserReadPage(accountId, doc.id))) {
-      return { skip: { pageId: doc.id, title: doc.title, reason: 'The initiating user cannot view this page.' } };
+    if (as === 'user' && !visible.has(String(doc.id))) {
+      return { skip: { pageId: doc.id, title: 'Restricted page', reason: 'You cannot view this page.' } };
+    }
+    if (as === 'app' && !(accountId && (await confluence.canUserAccessPage(accountId, doc.id, 'update')))) {
+      return { skip: { pageId: doc.id, title: 'Restricted page', reason: 'The requesting user cannot edit this page.' } };
     }
     const page = await confluence.getPage(as, doc.id, { body: true, timeoutMs: 8000 });
     const prev = map[page.id];
@@ -69,7 +75,7 @@ export async function postRedlines({ issueKey, accountId = null, as = 'user', pa
     const doc = candidates[i];
     if (!r.ok) {
       logError('redlines.page', r.error, { ecoKey: issueKey, pageId: doc.id });
-      skipped.push({ pageId: doc.id, title: doc.title, reason: r.error.status === 403 || r.error.status === 401 ? 'No permission to comment on this page.' : r.error.message });
+      skipped.push({ pageId: doc.id, title: 'Restricted page', reason: r.error.status === 403 || r.error.status === 401 ? 'No permission to comment on this page.' : r.error.message });
     } else if (r.value.skip) skipped.push(r.value.skip);
     else posted.push(r.value.post);
   });
@@ -80,8 +86,8 @@ export async function postRedlines({ issueKey, accountId = null, as = 'user', pa
     await appendLedgerSafe(issueKey, {
       type: 'REDLINES_POSTED',
       actorAccountId: accountId,
-      summary: `Posted redlines on ${posted.length} document(s): ${posted.map((p) => p.title).join(', ')}`.slice(0, 480),
-      data: { currentPart, proposedPart, pages: posted.map((p) => ({ pageId: p.pageId, title: p.title, commentId: p.commentId, changes: p.changes, version: p.version })) }
+      summary: `Posted redlines on ${posted.length} document(s) (${currentPart} → ${proposedPart})`,
+      data: { currentPart, proposedPart, pages: posted.map((p) => ({ pageId: p.pageId, commentId: p.commentId, changes: p.changes, version: p.version })) }
     });
   }
   log('redlines.done', { ecoKey: issueKey, posted: posted.length, skipped: skipped.length });

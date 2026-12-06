@@ -2,11 +2,17 @@
 // Custom SVG + d3-force (bundled, no network). Zoom/pan, node drag, hover tooltips,
 // click-to-open via router.open, legend with counts + per-type filters, fit-to-view,
 // reduced-motion support, dark mode via CSS variables. Handles 0–80+ nodes.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+//
+// Labels: each node's label is placed outward from the ECO (beside the node when the
+// container is wide, above / below it when narrow), and a rectangular collision force keeps
+// node + label boxes apart. Once the layout settles, any label that would still overlap another
+// label or node is hidden and revealed on hover / focus. Long labels are truncated; the full
+// text is in the tooltip and the node's accessible name.
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { forceSimulation, forceLink, forceManyBody, forceCollide, forceRadial, forceX, forceY } from 'd3-force';
 import Icon from './Icon.jsx';
 import { Badge, Button } from './ui.jsx';
-import { COLOR_HEX, NODE_TYPES } from './domain.jsx';
+import { COLOR_HEX, NODE_TYPES, NodeGlyph, NodeShape } from './domain.jsx';
 import { openUrl } from '../api.js';
 
 const RING = { part: 90, approver: 155, conflict: 150, document: 215, ticket: 215 };
@@ -17,10 +23,19 @@ const sectorPos = (type, r) => {
   return [Math.cos(a) * r, Math.sin(a) * r];
 };
 const TYPE_ORDER = ['eco', 'part', 'document', 'ticket', 'approver', 'conflict'];
+// Which labels win when two would overlap (lower = more important).
+const LABEL_PRIORITY = { eco: 0, document: 1, conflict: 2, ticket: 3, part: 4, approver: 5 };
+const LABEL_MAX = 16; // characters before truncation
+const LABEL_FONT = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", Ubuntu, "Helvetica Neue", Arial, sans-serif';
+const COMPACT_BELOW = 560; // container width (px): tighter rings, labels above / below instead of beside
+const LABELS_IN_LAYOUT_MAX = 40; // larger graphs show labels on hover / zoom only
+// Largest distance from the centre of each shape, as a multiple of r (see NodeShape).
+const SHAPE_EXTENT = { circle: 1, square: 1.26, diamond: 1.27, hexagon: 1.1, triangle: 1.45 };
+
 const radiusOf = (n) => (n.type === 'eco' ? 22 : 8 + Math.max(0, Math.min(1, n.severity ?? 0.4)) * 10);
 const colorOf = (n) => COLOR_HEX[n.color] || NODE_TYPES[n.type]?.color || '#8590A2';
 const idOf = (v) => (v && typeof v === 'object' ? v.id : v);
-const trunc = (s, n = 18) => (s && s.length > n ? `${s.slice(0, n - 1)}…` : s || '');
+const trunc = (s, n) => (s && s.length > n ? `${s.slice(0, n - 1)}…` : s || '');
 const initialsOf = (s = '') =>
   s
     .split(/\s+/)
@@ -29,6 +44,123 @@ const initialsOf = (s = '') =>
     .slice(0, 2)
     .join('')
     .toUpperCase();
+
+/** Deterministic 0..1 value per string: the same graph always starts from the same layout. */
+function hash01(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return ((h >>> 0) % 100000) / 100000;
+}
+
+let measureCtx = null;
+function textWidth(text) {
+  try {
+    if (!measureCtx && typeof document !== 'undefined') measureCtx = document.createElement('canvas').getContext('2d');
+    if (measureCtx) {
+      measureCtx.font = LABEL_FONT;
+      return Math.ceil(measureCtx.measureText(text).width);
+    }
+  } catch {
+    /* no canvas: estimate */
+  }
+  return Math.ceil(text.length * 6.4);
+}
+
+/** Label side for a node: outward from the ECO, with hysteresis so labels don't flip while settling. */
+function placementOf(n, cx, cy, side, prev) {
+  if (n.type === 'eco') return 'below';
+  const dx = n.x - cx;
+  const dy = n.y - cy;
+  const c = Math.abs(dx) / (Math.hypot(dx, dy) || 1);
+  if (side) {
+    const wasSide = prev === 'left' || prev === 'right';
+    if (c > (wasSide ? 0.5 : 0.62)) return dx > 0 ? 'right' : 'left';
+  }
+  return dy < 0 ? 'above' : 'below';
+}
+
+/** Text anchor and bounding box of a node's label, relative to the node centre. */
+function labelGeom(n, placement) {
+  const e = n.ext;
+  const w = n.lw;
+  switch (placement) {
+    case 'above':
+      return { tx: 0, ty: -e - 5, anchor: 'middle', x0: -w / 2, x1: w / 2, y0: -e - 15, y1: -e - 2 };
+    case 'right':
+      return { tx: e + 5, ty: 4, anchor: 'start', x0: e + 3, x1: e + 6 + w, y0: -6, y1: 7 };
+    case 'left':
+      return { tx: -e - 5, ty: 4, anchor: 'end', x0: -e - 6 - w, x1: -e - 3, y0: -6, y1: 7 };
+    default:
+      return { tx: 0, ty: e + 12, anchor: 'middle', x0: -w / 2, x1: w / 2, y0: e + 2, y1: e + 15 };
+  }
+}
+
+function boxOf(n, withLabel) {
+  const e = n.ext;
+  let x0 = n.x - e;
+  let x1 = n.x + e;
+  let y0 = n.y - e;
+  let y1 = n.y + e;
+  if (withLabel) {
+    const g = labelGeom(n, n.lp);
+    x0 = Math.min(x0, n.x + g.x0);
+    x1 = Math.max(x1, n.x + g.x1);
+    y0 = Math.min(y0, n.y + g.y0);
+    y1 = Math.max(y1, n.y + g.y1);
+  }
+  return { x0, x1, y0, y1 };
+}
+const overlaps = (a, b, pad = 0) => a.x0 < b.x1 + pad && b.x0 < a.x1 + pad && a.y0 < b.y1 + pad && b.y0 < a.y1 + pad;
+
+/**
+ * Rectangular collision of node + label boxes (d3-force custom force). Overlapping pairs are pushed
+ * apart along the axis of least overlap; fixed nodes (the ECO, dragged nodes) don't move.
+ */
+function forceLabelCollide({ side, withLabels, padding = 4, strength = 0.7 }) {
+  let nodes = [];
+  let eco = null;
+  function force() {
+    const cx = eco ? eco.x : 0;
+    const cy = eco ? eco.y : 0;
+    const boxes = nodes.map((n) => {
+      n.lp = placementOf(n, cx, cy, side, n.lp);
+      return boxOf(n, withLabels);
+    });
+    for (let i = 0; i < nodes.length; i++) {
+      const a = boxes[i];
+      const ni = nodes[i];
+      for (let j = i + 1; j < nodes.length; j++) {
+        const b = boxes[j];
+        const ox = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) + padding;
+        if (ox <= 0) continue;
+        const oy = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) + padding;
+        if (oy <= 0) continue;
+        const nj = nodes[j];
+        const fi = ni.fx == null ? 1 : 0;
+        const fj = nj.fx == null ? 1 : 0;
+        if (!fi && !fj) continue;
+        const share = strength / (fi + fj);
+        if (ox < oy) {
+          const dir = (a.x0 + a.x1 < b.x0 + b.x1 ? -1 : 1) || -1;
+          ni.vx += dir * ox * share * fi;
+          nj.vx -= dir * ox * share * fj;
+        } else {
+          const dir = (a.y0 + a.y1 < b.y0 + b.y1 ? -1 : 1) || -1;
+          ni.vy += dir * oy * share * fi;
+          nj.vy -= dir * oy * share * fj;
+        }
+      }
+    }
+  }
+  force.initialize = (ns) => {
+    nodes = ns;
+    eco = ns.find((n) => n.type === 'eco') || null;
+  };
+  return force;
+}
 
 function prefersReducedMotion() {
   return typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -49,8 +181,11 @@ export default function BlastRadiusGraph({ graph, height = 420, title = 'Blast r
   const nodesRef = useRef([]);
   const linksRef = useRef([]);
   const gesture = useRef(null);
+  const autoFit = useRef(true); // fit the view when a fresh layout settles, until the user zooms / pans / drags
   const [width, setWidth] = useState(640);
+  const [measured, setMeasured] = useState(false);
   const [, setFrame] = useState(0);
+  const [settled, setSettled] = useState(false);
   const [view, setView] = useState({ x: 320, y: height / 2, k: 1, animate: false });
   const viewRef = useRef(view);
   viewRef.current = view;
@@ -62,8 +197,15 @@ export default function BlastRadiusGraph({ graph, height = 420, title = 'Blast r
   const rawNodes = graph?.nodes || [];
   const rawEdges = graph?.edges || [];
   const signature = rawNodes.map((n) => n.id).join('|') + '#' + rawEdges.length;
+  const compact = width < COMPACT_BELOW;
+  const labelsInLayout = rawNodes.length <= LABELS_IN_LAYOUT_MAX;
 
-  // Container width (responsive).
+  // Container width (responsive). Measured before the first layout so the right mode is used.
+  useLayoutEffect(() => {
+    const w = wrapRef.current?.clientWidth;
+    if (w) setWidth(w);
+    setMeasured(true);
+  }, []);
   useEffect(() => {
     const el = wrapRef.current;
     if (!el) return undefined;
@@ -84,32 +226,40 @@ export default function BlastRadiusGraph({ graph, height = 420, title = 'Blast r
         x1 = -Infinity,
         y1 = -Infinity;
       nodes.forEach((n) => {
-        x0 = Math.min(x0, n.x - n.r - 40);
-        x1 = Math.max(x1, n.x + n.r + 40);
-        y0 = Math.min(y0, n.y - n.r - 12);
-        y1 = Math.max(y1, n.y + n.r + 24);
+        const b = boxOf(n, labelsInLayout);
+        x0 = Math.min(x0, b.x0);
+        x1 = Math.max(x1, b.x1);
+        y0 = Math.min(y0, b.y0);
+        y1 = Math.max(y1, b.y1);
       });
-      const pad = 16;
-      const k = Math.max(0.25, Math.min(1.5, (width - pad * 2) / (x1 - x0), (height - pad * 2) / (y1 - y0)));
-      setView({ k, x: width / 2 - k * ((x0 + x1) / 2), y: height / 2 - k * ((y0 + y1) / 2), animate: animate && !reduced });
+      const pad = 14;
+      const top = 28; // keep clear of the hint text
+      const k = Math.max(0.25, Math.min(1.5, (width - pad * 2) / (x1 - x0), (height - pad - top) / (y1 - y0)));
+      setView({ k, x: width / 2 - k * ((x0 + x1) / 2), y: top + (height - pad - top) / 2 - k * ((y0 + y1) / 2), animate: animate && !reduced });
     },
-    [hidden, width, height, reduced]
+    [hidden, width, height, reduced, labelsInLayout]
   );
   const fitRef = useRef(fit);
   fitRef.current = fit;
 
-  // (Re)build the simulation when the graph changes.
+  // (Re)build the simulation when the graph or the layout mode changes.
   useEffect(() => {
+    if (!measured) return undefined;
     const prev = new Map(nodesRef.current.map((n) => [n.id, n]));
-    const scale = Math.max(1, Math.sqrt(rawNodes.length / 22));
+    const ringScale = Math.max(1, Math.sqrt(rawNodes.length / 22)) * (compact ? 0.86 : 1);
+    const side = !compact;
     const nodes = rawNodes.map((n) => {
       const p = prev.get(n.id);
-      const a = (((SECTOR[n.type] ?? 0) + (Math.random() - 0.5) * 60) * Math.PI) / 180;
-      const d = n.type === 'eco' ? 0 : 6 + Math.random() * 14; // start near the centre: nodes "ripple" outwards
-      const node = { ...n, r: radiusOf(n), x: p?.x ?? Math.cos(a) * d, y: p?.y ?? Math.sin(a) * d };
+      const a = (((SECTOR[n.type] ?? 0) + (hash01(`${n.id}:a`) - 0.5) * 60) * Math.PI) / 180;
+      const d = n.type === 'eco' ? 0 : 6 + hash01(`${n.id}:d`) * 14; // start near the centre: nodes "ripple" outwards
+      const r = radiusOf(n);
+      const body = r * (SHAPE_EXTENT[NODE_TYPES[n.type]?.shape] || 1);
+      const ring = n.type === 'conflict' || ((n.severity ?? 0) >= 0.8 && n.type !== 'eco') ? body + 4 : 0;
+      const lt = trunc(n.label, n.type === 'eco' ? 24 : LABEL_MAX);
+      const node = { ...n, r, body, ring, ext: Math.max(body, ring ? ring + 1 : 0), lt, lw: textWidth(lt), x: p?.x ?? Math.cos(a) * d, y: p?.y ?? Math.sin(a) * d, lp: p?.lp };
       if (n.type === 'eco') {
-        node.fx = 0;
-        node.fy = 0;
+        node.fx = p?.fx ?? 0;
+        node.fy = p?.fy ?? 0;
       }
       return node;
     });
@@ -121,33 +271,39 @@ export default function BlastRadiusGraph({ graph, height = 420, title = 'Blast r
     linksRef.current = links;
 
     // Rough initial zoom so the first frames fit before the final "fit to view".
-    const outer = (215 * scale + 60) * 2;
-    setView({ k: Math.min(1, Math.max(0.3, Math.min(width, height) / outer)), x: width / 2, y: height / 2, animate: false });
+    if (!prev.size) {
+      const outer = (215 * ringScale + 70) * 2;
+      setView({ k: Math.min(1, Math.max(0.3, Math.min(width, height) / outer)), x: width / 2, y: height / 2, animate: false });
+    }
 
     const sim = forceSimulation(nodes)
       .force(
         'link',
         forceLink(links)
           .id((d) => d.id)
-          .distance((l) => (idOf(l.target) && String(idOf(l.target)).startsWith('part:') ? 80 : 110) * Math.min(scale, 1.6))
+          .distance((l) => (idOf(l.target) && String(idOf(l.target)).startsWith('part:') ? 80 : 110) * Math.min(ringScale, 1.6))
           .strength(0.18)
       )
       .force('charge', forceManyBody().strength((n) => (n.type === 'eco' ? -500 : -210)))
-      .force('collide', forceCollide((n) => n.r + 16).iterations(2))
-      .force('radial', forceRadial((n) => (RING[n.type] || 180) * scale, 0, 0).strength((n) => (n.type === 'eco' ? 0 : 0.45)))
-      .force('sx', forceX((n) => sectorPos(n.type, (RING[n.type] || 180) * scale)[0]).strength((n) => (n.type === 'eco' ? 0 : 0.045)))
-      .force('sy', forceY((n) => sectorPos(n.type, (RING[n.type] || 180) * scale)[1]).strength((n) => (n.type === 'eco' ? 0 : 0.045)));
+      .force('collide', forceCollide((n) => n.ext + 8).iterations(2))
+      .force('labels', forceLabelCollide({ side, withLabels: labelsInLayout }))
+      .force('radial', forceRadial((n) => (RING[n.type] || 180) * ringScale, 0, 0).strength((n) => (n.type === 'eco' ? 0 : 0.45)))
+      .force('sx', forceX((n) => sectorPos(n.type, (RING[n.type] || 180) * ringScale)[0]).strength((n) => (n.type === 'eco' ? 0 : 0.045)))
+      .force('sy', forceY((n) => sectorPos(n.type, (RING[n.type] || 180) * ringScale)[1]).strength((n) => (n.type === 'eco' ? 0 : 0.045)));
     simRef.current = sim;
+    setSettled(false);
+    autoFit.current = true;
 
     let raf = 0;
     let fitTimer = 0;
     if (reduced) {
       sim.stop();
-      for (let i = 0; i < 300; i++) sim.tick();
+      for (let i = 0; i < 320; i++) sim.tick();
       setFrame((f) => f + 1);
+      setSettled(true);
       fitTimer = setTimeout(() => fitRef.current(false), 0);
     } else {
-      sim.alpha(1).alphaDecay(0.035);
+      sim.alpha(prev.size ? 0.6 : 1).alphaDecay(0.035);
       sim.on('tick', () => {
         if (!raf)
           raf = requestAnimationFrame(() => {
@@ -155,7 +311,15 @@ export default function BlastRadiusGraph({ graph, height = 420, title = 'Blast r
             setFrame((f) => f + 1);
           });
       });
-      fitTimer = setTimeout(() => fitRef.current(true), 1100);
+      sim.on('end', () => {
+        setSettled(true);
+        setFrame((f) => f + 1);
+        if (autoFit.current) {
+          autoFit.current = false;
+          fitRef.current(true);
+        }
+      });
+      fitTimer = setTimeout(() => autoFit.current && fitRef.current(true), 1100);
     }
     return () => {
       sim.stop();
@@ -163,7 +327,7 @@ export default function BlastRadiusGraph({ graph, height = 420, title = 'Blast r
       clearTimeout(fitTimer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [signature, reduced]);
+  }, [signature, reduced, compact, measured]);
 
   // Refit when the container size or filters change (after layout exists).
   const firstSize = useRef(true);
@@ -190,6 +354,7 @@ export default function BlastRadiusGraph({ graph, height = 420, title = 'Blast r
   });
 
   function zoomAt(px, py, factor) {
+    autoFit.current = false;
     const v = viewRef.current;
     const k = Math.max(0.2, Math.min(4, v.k * factor));
     const gx = (px - v.x) / v.k;
@@ -197,6 +362,14 @@ export default function BlastRadiusGraph({ graph, height = 420, title = 'Blast r
     setView({ k, x: px - gx * k, y: py - gy * k, animate: false });
   }
   const zoomButton = (f) => zoomAt(width / 2, height / 2, f);
+  const onKeyDown = (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key === '+' || e.key === '=') zoomButton(1.25);
+    else if (e.key === '-' || e.key === '_') zoomButton(0.8);
+    else if (e.key === '0') fit(true);
+    else return;
+    e.preventDefault();
+  };
 
   const toGraph = (e) => {
     const rect = svgRef.current.getBoundingClientRect();
@@ -221,6 +394,7 @@ export default function BlastRadiusGraph({ graph, height = 420, title = 'Blast r
     if (!g) return;
     const dist = Math.hypot(e.clientX - g.sx, e.clientY - g.sy);
     if (dist > 3) g.moved = true;
+    if (g.moved) autoFit.current = false;
     if (g.kind === 'pan') {
       if (g.moved) {
         svgRef.current.classList.add('rg-panning');
@@ -230,6 +404,7 @@ export default function BlastRadiusGraph({ graph, height = 420, title = 'Blast r
       const [x, y] = toGraph(e);
       g.node.fx = x;
       g.node.fy = y;
+      if (settled) setSettled(false);
       if (reduced) {
         g.node.x = x;
         g.node.y = y;
@@ -252,7 +427,8 @@ export default function BlastRadiusGraph({ graph, height = 420, title = 'Blast r
         g.node.fx = g.node.x;
         g.node.fy = g.node.y;
       }
-      simRef.current?.alphaTarget(0);
+      if (reduced) setSettled(true);
+      else simRef.current?.alphaTarget(0);
     }
   };
 
@@ -282,10 +458,31 @@ export default function BlastRadiusGraph({ graph, height = 420, title = 'Blast r
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hoverId, signature]);
   const counts = TYPE_ORDER.reduce((acc, t) => ({ ...acc, [t]: rawNodes.filter((n) => n.type === t).length }), {});
-  const showAllLabels = visible.length <= 40 || view.k >= 1.1;
+  const labelsOn = visible.length <= LABELS_IN_LAYOUT_MAX || view.k >= 1.1;
   const eco = nodes.find((n) => n.type === 'eco');
-  const scale = Math.max(1, Math.sqrt(rawNodes.length / 22));
+  const ringScale = Math.max(1, Math.sqrt(rawNodes.length / 22)) * (compact ? 0.86 : 1);
   const hovered = hoverId ? byId.get(hoverId) : null;
+
+  // Which labels to draw: all while the layout is moving; once settled, greedily by priority so that
+  // no label overlaps another label or a node (hidden ones appear on hover / focus).
+  const shownLabels = new Set();
+  if (labelsOn) {
+    if (!settled) visible.forEach((n) => shownLabels.add(n.id));
+    else {
+      const order = [...visible].sort((a, b) => (LABEL_PRIORITY[a.type] ?? 9) - (LABEL_PRIORITY[b.type] ?? 9) || (b.severity ?? 0) - (a.severity ?? 0));
+      const placed = [];
+      for (const n of order) {
+        const g = labelGeom(n, n.lp);
+        const box = { x0: n.x + g.x0, x1: n.x + g.x1, y0: n.y + g.y0, y1: n.y + g.y1 };
+        const clash = placed.some((p) => overlaps(p, box, 1)) || visible.some((m) => m !== n && overlaps(boxOf(m, false), box, -1));
+        if (!clash || n.type === 'eco') {
+          shownLabels.add(n.id);
+          placed.push(box);
+        }
+      }
+    }
+  }
+  if (hoverId) shownLabels.add(hoverId);
 
   // Tooltip position in container pixels.
   let tip = null;
@@ -301,15 +498,15 @@ export default function BlastRadiusGraph({ graph, height = 420, title = 'Blast r
       <div
         className="rg-graph-tip"
         style={{
-          left: right ? Math.min(sx + hovered.r * view.k + 10, width - 290) : undefined,
-          right: right ? undefined : Math.max(8, width - sx + hovered.r * view.k + 10),
+          left: right ? Math.max(8, Math.min(sx + hovered.ext * view.k + 10, width - 290)) : undefined,
+          right: right ? undefined : Math.max(8, width - sx + hovered.ext * view.k + 10),
           top: Math.max(8, Math.min(sy - 24, height - 170)),
         }}
         role="tooltip"
       >
         <div className="rg-graph-tip-title">
-          <span style={{ width: 10, height: 10, borderRadius: '50%', background: colorOf(hovered), flex: 'none' }} aria-hidden />
-          {hovered.label}
+          <NodeGlyph type={hovered.type} color={colorOf(hovered)} size={12} />
+          <span className="rg-break">{hovered.label}</span>
         </div>
         {hovered.sublabel && hovered.sublabel !== hovered.label ? <div className="rg-subtle">{hovered.sublabel}</div> : null}
         {meta.length ? (
@@ -321,7 +518,7 @@ export default function BlastRadiusGraph({ graph, height = 420, title = 'Blast r
         ) : null}
         <div className="rg-muted" style={{ marginTop: 6, fontSize: 11 }}>
           {NODE_TYPES[hovered.type]?.label?.replace(/s$/, '') || hovered.type}
-          {hovered.url ? ' · click to open ↗' : ''}
+          {hovered.url ? ' · click or press Enter to open ↗' : ''}
         </div>
       </div>
     );
@@ -335,16 +532,17 @@ export default function BlastRadiusGraph({ graph, height = 420, title = 'Blast r
         ref={svgRef}
         height={height}
         role="group"
-        aria-label={`${title}: ${rawNodes.length} nodes. Use Tab to move between nodes and Enter to open one.`}
+        aria-label={`${title}: ${rawNodes.length} nodes. Use Tab to move between nodes and Enter to open one. Press plus or minus to zoom and 0 to fit.`}
         onPointerDown={onBgPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
+        onKeyDown={onKeyDown}
       >
         <g style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})`, transition: view.animate ? 'transform .6s cubic-bezier(.2,0,0,1)' : 'none' }}>
           {/* radar guide rings */}
           {[RING.part, RING.approver, RING.document].map((r) => (
-            <circle key={r} cx={0} cy={0} r={r * scale} fill="none" stroke="var(--rg-border)" strokeDasharray="3 5" strokeWidth={1 / view.k} />
+            <circle key={r} cx={0} cy={0} r={r * ringScale} fill="none" stroke="var(--rg-border)" strokeDasharray="3 5" strokeWidth={1 / view.k} />
           ))}
           {/* ripple rings (CSS-animated; hidden for reduced motion) */}
           {eco && !reduced ? (
@@ -373,7 +571,7 @@ export default function BlastRadiusGraph({ graph, height = 420, title = 'Blast r
           {visible.map((n) => {
             const c = colorOf(n);
             const dim = neighbours && !neighbours.has(n.id);
-            const showLabel = showAllLabels || n.type === 'eco' || n.id === hoverId;
+            const g = shownLabels.has(n.id) ? labelGeom(n, n.lp) : null;
             return (
               <g
                 key={n.id}
@@ -381,7 +579,7 @@ export default function BlastRadiusGraph({ graph, height = 420, title = 'Blast r
                 transform={`translate(${n.x} ${n.y})`}
                 tabIndex={0}
                 role={n.url ? 'link' : 'img'}
-                aria-label={`${NODE_TYPES[n.type]?.label || n.type}: ${n.label}${n.sublabel ? `, ${n.sublabel}` : ''}${n.url ? '. Press Enter to open.' : ''}`}
+                aria-label={`${NODE_TYPES[n.type]?.label?.replace(/s$/, '') || n.type}: ${n.label}${n.sublabel && n.sublabel !== n.label ? `, ${n.sublabel}` : ''}${n.url ? '. Press Enter to open.' : ''}`}
                 onPointerDown={(e) => onNodePointerDown(e, n)}
                 onPointerEnter={() => setHoverId(n.id)}
                 onPointerLeave={() => setHoverId((h) => (h === n.id ? null : h))}
@@ -394,22 +592,22 @@ export default function BlastRadiusGraph({ graph, height = 420, title = 'Blast r
                   }
                 }}
               >
-                <circle className="rg-node-focus" r={n.r + 5} fill="none" />
-                {(n.severity ?? 0) >= 0.8 && n.type !== 'eco' ? <circle r={n.r + 4} fill="none" stroke={c} strokeOpacity=".35" strokeWidth={2} /> : null}
-                {n.type === 'conflict' ? <circle r={n.r + 4} fill="none" stroke={c} strokeDasharray="3 3" strokeWidth={1.5} /> : null}
-                <circle className="rg-node-body" r={n.r} fill={c} stroke="var(--rg-surface-raised)" strokeWidth={2} />
+                <circle className="rg-node-focus" r={n.ext + 5} fill="none" />
+                {n.ring && n.type !== 'conflict' ? <circle r={n.ring} fill="none" stroke={c} strokeOpacity=".35" strokeWidth={2} /> : null}
+                {n.type === 'conflict' ? <circle r={n.ring} fill="none" stroke={c} strokeDasharray="3 3" strokeWidth={1.5} /> : null}
+                <NodeShape type={n.type} r={n.r} className="rg-node-body" fill={c} stroke="var(--rg-surface-raised)" strokeWidth={2} />
                 {n.type === 'eco' ? (
-                  <text y={4} textAnchor="middle" style={{ fill: '#fff', stroke: 'none', fontSize: 10, fontWeight: 800 }}>
+                  <text y={4} textAnchor="middle" className="rg-node-glyph" style={{ fontSize: 10 }}>
                     ECO
                   </text>
                 ) : n.type === 'approver' && n.r >= 11 ? (
-                  <text y={3.5} textAnchor="middle" style={{ fill: '#fff', stroke: 'none', fontSize: 9, fontWeight: 700 }}>
+                  <text y={3.5} textAnchor="middle" className="rg-node-glyph" style={{ fontSize: 9 }}>
                     {initialsOf(n.label)}
                   </text>
                 ) : null}
-                {showLabel ? (
-                  <text y={n.r + 13} textAnchor="middle">
-                    {trunc(n.label, n.type === 'eco' ? 24 : 18)}
+                {g ? (
+                  <text x={g.tx} y={g.ty} textAnchor={g.anchor}>
+                    {n.lt}
                   </text>
                 ) : null}
               </g>
@@ -452,14 +650,14 @@ export default function BlastRadiusGraph({ graph, height = 420, title = 'Blast r
               title={t === 'eco' ? 'The ECO is always shown' : `${on ? 'Hide' : 'Show'} ${meta.label.toLowerCase()}`}
               onClick={() => toggleType(t)}
             >
-              <span className="rg-chip-dot" style={{ background: meta.color, width: 10, height: 10 }} aria-hidden />
+              <NodeGlyph type={t} size={12} />
               {meta.label}
               <Badge>{counts[t]}</Badge>
             </button>
           );
         })}
         <span className="rg-spacer" />
-        <span className="rg-small rg-muted rg-row" style={{ gap: 4, whiteSpace: "nowrap" }}>
+        <span className="rg-small rg-muted rg-row" style={{ gap: 4, whiteSpace: 'nowrap' }}>
           <Icon name="info" size={12} /> Size = severity
         </span>
       </div>

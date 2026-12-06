@@ -3,7 +3,7 @@ import Icon from '../shared/components/Icon.jsx';
 import { Badge, Button, Card, EmptyState, ErrorState, ExtLink, Lozenge, Skeleton, Stat, Table, timeAgo, cx } from '../shared/components/ui.jsx';
 import { GateBadge, RiskBadge } from '../shared/components/domain.jsx';
 import { bandColor, bandOf } from '../shared/components/viz.jsx';
-import { PageHead } from './common.jsx';
+import { HoldStateLozenge, PageHead, inactiveLine, isActiveHold } from './common.jsx';
 
 const FILTERS = [
   { id: 'all', label: 'All' },
@@ -54,8 +54,12 @@ export default function Portfolio({ dash, reload, go }) {
     );
 
   const ecos = data?.ecos || [];
-  const holds = (data?.holds || []).filter((h) => h.active !== false);
+  const allHolds = data?.holds;
+  // Only active holds count as "on hold"; released / deleted / part-removed holds are history (§6a).
+  const holds = (allHolds || []).filter(isActiveHold);
+  const inactive = (allHolds || []).filter((h) => !isActiveHold(h));
   const stats = data?.stats || {};
+  const partsOnHold = Array.isArray(allHolds) ? new Set(holds.map((h) => h.part)).size : stats.partsOnHold ?? 0;
 
   if (!ecos.length)
     return (
@@ -103,7 +107,7 @@ export default function Portfolio({ dash, reload, go }) {
             <span style={{ width: `${stats.avgRisk || 0}%`, background: bandColor(avgBand) }} />
           </div>
         </div>
-        <Stat label="Parts on hold" icon="part" value={stats.partsOnHold ?? holds.length} tone={stats.partsOnHold ? 'warning' : undefined} hint="Do not buy, kit or build" delay={180} />
+        <Stat label="Parts on hold" icon="part" value={partsOnHold} tone={partsOnHold ? 'warning' : undefined} hint="Do not buy, kit or build" delay={180} />
       </div>
 
       <Card
@@ -192,6 +196,26 @@ export default function Portfolio({ dash, reload, go }) {
         ) : (
           <p className="rg-muted rg-small">No parts are on hold.</p>
         )}
+        {inactive.length ? (
+          <details className="rg-details rg-earlier">
+            <summary>
+              <Icon name="chevronRight" size={14} className="rg-caret" />
+              Released holds ({inactive.length})
+            </summary>
+            <ul className="rg-released-list" aria-label="Released holds">
+              {inactive.map((h) => (
+                <li key={`${h.part}:${h.ecoKey}`}>
+                  <HoldStateLozenge hold={h} />
+                  <span className="rg-mono rg-strong">{h.part}</span>
+                  <ExtLink href={h.ecoUrl} className="rg-strong">
+                    {h.ecoKey}
+                  </ExtLink>
+                  <span className="rg-small rg-muted">{inactiveLine(h)}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        ) : null}
       </Card>
     </div>
   );

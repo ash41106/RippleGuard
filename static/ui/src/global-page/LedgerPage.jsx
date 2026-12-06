@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { invoke } from '../shared/api.js';
 import Icon from '../shared/components/Icon.jsx';
-import { Banner, Button, Card, EmptyState, ErrorState, ExtLink, Field, Select, Skeleton } from '../shared/components/ui.jsx';
-import { GateBadge, LedgerTimeline, RiskBadge, VerificationBadge } from '../shared/components/domain.jsx';
+import { Button, Card, EmptyState, ErrorState, ExtLink, Field, Select, Skeleton } from '../shared/components/ui.jsx';
+import { GateBadge, LedgerIntegrityBanner, LedgerStatusRow, LedgerTimeline, RiskBadge, VerificationBadge } from '../shared/components/domain.jsx';
 import { PageHead } from './common.jsx';
 
 export default function LedgerPage({ dash, go }) {
@@ -29,6 +29,7 @@ export default function LedgerPage({ dash, go }) {
 
   const eco = ecos.find((e) => e.key === ecoKey);
   const v = state.data?.verification;
+  const anchor = v?.anchor ?? state.data?.anchor ?? null;
 
   return (
     <div className="rg-stack-24">
@@ -72,17 +73,12 @@ export default function LedgerPage({ dash, go }) {
               <ErrorState compact title="Could not load the ledger" error={state.error} onRetry={() => load(ecoKey)} />
             ) : state.data ? (
               <>
-                {v && !v.valid ? (
-                  <div style={{ marginBottom: 12 }}>
-                    <Banner tone="danger" title={`Tamper detected at event #${v.brokenAt}`}>
-                      The stored hash no longer matches the event contents. Treat events from #{v.brokenAt} onwards as untrusted and investigate.
-                    </Banner>
-                  </div>
-                ) : null}
+                <LedgerIntegrityBanner verification={v} />
+                <LedgerStatusRow verification={v} anchor={anchor} />
                 <LedgerTimeline events={state.data.events || []} verification={v} />
                 {v?.headHash ? (
-                  <p className="rg-help" style={{ marginTop: 12 }}>
-                    Head hash <span className="rg-mono">{v.headHash}</span>
+                  <p className="rg-help rg-break" style={{ marginTop: 12 }}>
+                    Head hash <span className="rg-mono rg-break">{v.headHash}</span>
                   </p>
                 ) : null}
               </>
@@ -95,6 +91,7 @@ export default function LedgerPage({ dash, go }) {
                 Each event stores <span className="rg-code">hash = SHA-256(prevHash + canonical JSON of the event)</span>; the first event chains from 64 zeros.
               </li>
               <li>Verification recomputes every hash in order. Editing, reordering or deleting any past event breaks every hash after it.</li>
+              <li>After every append the head sequence number and hash are anchored on the ECO itself (the rippleguard-ledger Jira issue property), so truncating or rewriting the stored chain is detected too.</li>
               <li>Publish the audit report from the ECO panel to snapshot the head hash into Confluence as evidence.</li>
             </ol>
             <p className="rg-help" style={{ marginTop: 8 }}>

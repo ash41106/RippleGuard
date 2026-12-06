@@ -110,6 +110,18 @@
   - Seed-result counts rendered correctly (the backend returns arrays).
   - The part regex now accepts letter-suffixed part numbers (`TRM-08A`), with a regression test.
 
+### 2026-12-06, Step 4: strict-tester remediation (gate trust model v2)
+A strict test scored the app 54/100. Fixed in this step (all covered by `test/integration.test.js`, which runs the real services against an in-memory Jira/Confluence/KVS in `test/helpers/fakeForge.js`):
+- **Gate trust model.** Approvals are bound to the ECO revision (fingerprint of the material profile fields), recorded in KVS at creation (labels alone never count), re-read directly (not from the search index), and judged by who signed: rejected statuses/resolutions block; the ECO author, a non-assignee, or an automation account does not count.
+- **Edits after sign-off.** Changing the ECO makes earlier sign-offs stale; `createApprovals` refuses until the analysis is re-run, then supersedes the old tasks.
+- **Validator.** Gates Done-category statuses as well as named ones (cancellation excepted), evaluates when the target is unreadable, and fails closed for tracked ECOs unless the last gate state was ready for the same revision.
+- **Holds lifecycle.** Release / reopen / delete handled by the trigger plus read-path reconciliation (fail safe when status can't be checked).
+- **Ledger.** Atomic append (FAIL_IF_EXISTS) so concurrent writers keep every event; head anchored in a Jira issue property to detect tail truncation.
+- **Visibility.** Viewer redaction of the stored analysis, report and redlines (fail closed); autopilot checks the requester's create/comment/edit permissions; its comment states counts, not titles.
+- **Sample data.** Admin-only seeding; reset deletes RippleGuard data only for items that were really deleted.
+- **Extraction.** New part-number pattern (SCR-M3-08, STM32F103C8T6, 100-12345-01, CM-21700-13S4P, 6205-2RS) and interface names no longer read as parts.
+Still open: re-score with a fresh strict tester, UI mock scenarios for the new states, `npm audit` for the UI, and a live deploy (needs the owner's `forge login`).
+
 ### 2026-12-05, Step 3: hardening review
 - Fixed:
   - **MCP hold details could leak** when the visibility check failed. Visibility now fails closed.

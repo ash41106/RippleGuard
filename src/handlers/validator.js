@@ -1,33 +1,46 @@
 /**
  * jira:workflowValidator — the RippleGuard production gate. See docs/ARCHITECTURE.md section 6.
  *
+ * A transition is gated when it targets one of `config.gatedStatuses`, or (with `gateDoneCategory`) any status in
+ * the Done category other than a rejection / cancellation status, or when the target status can't be read.
+ *
  * Failure policy (deliberate, documented):
  * - The validator NEVER throws.
- * - On an unexpected API error or timeout it fails OPEN (result: true) so a RippleGuard outage cannot
- *   freeze every workflow on the site — EXCEPT when the issue is a tracked ECO (stored analysis exists)
- *   whose last known state in KVS still lists pending approvals. In that case it fails CLOSED, quoting
- *   the cached state, because releasing a change with known open approvals is the risk the gate exists for.
+ * - On an unexpected error or timeout it fails OPEN for issues RippleGuard doesn't track, so an outage cannot
+ *   freeze every workflow on the site.
+ * - For a tracked ECO it fails CLOSED, unless the last stored gate evaluation was `ready` for the same revision.
  */
 import * as jira from '../services/jira.js';
 import { isEco, PROFILE_PROPERTY } from '../services/ecoProfile.js';
-import { evaluateGate } from '../services/approvalsService.js';
-import { getConfig, getAnalysis, getHoldsForPart, getLedgerHead, appendLedgerSafe } from '../services/storage.js';
-import { withTimeout, log, logError } from '../services/http.js';
+import { evaluateGate, persistGateOutcome } from '../services/approvalsService.js';
+import { getConfig, getAnalysis, getEcoIndex, getGateState, getLedgerHead, appendLedgerSafe } from '../services/storage.js';
+import { deadline, withTimeout, log, logError } from '../services/http.js';
+import { isRejection } from '../domain/index.js';
 import { normalizeIssueKey, truncate } from '../services/util.js';
 
 const BUDGET_MS = 7000;
+const RECORD_FLOOR_MS = 1500;
 const DEDUPE_MS = 60_000;
 const MAX_MESSAGE = 1000;
 
-async function targetStatusName(statusId) {
+async function targetStatus(statusId) {
   if (!statusId) return null;
   try {
-    const s = await jira.getStatus('app', String(statusId));
-    return s?.name || null;
+    return await jira.getStatusInfo('app', String(statusId), { timeoutMs: 2500 });
   } catch (err) {
     logError('gate.status', err, { statusId });
     return null;
   }
+}
+
+/** Is moving into `status` a release that needs sign-off? */
+export function isGatedTarget(status, config) {
+  if (!status?.name) return true; // unreadable target: evaluate rather than wave it through
+  const name = status.name.toLowerCase();
+  if ((config.gatedStatuses || []).some((s) => String(s).toLowerCase() === name)) return true;
+  if (!config.gateDoneCategory || status.category !== 'done') return false;
+  // Cancelling or rejecting a change is not releasing it.
+  return !isRejection(status.name, null, config.approvalPolicy);
 }
 
 /** Write GATE_* events, skipping an identical event type written in the last 60s. */
@@ -47,74 +60,90 @@ function blockMessage(ecoKey, gate) {
   return truncate(lines.join(' '), MAX_MESSAGE);
 }
 
-/** Cached pending approvals from KVS (holds), used for fail-closed decisions. */
-async function cachedPending(analysis) {
-  if (!analysis?.parts?.current) return [];
-  try {
-    const holds = await getHoldsForPart(analysis.parts.current);
-    const mine = holds.find((h) => h.ecoKey === analysis.ecoKey);
-    return mine?.pendingApprovals || [];
-  } catch {
-    return [];
-  }
-}
-
-async function evaluate(args) {
+async function evaluate(args, dl) {
   const issueKey = normalizeIssueKey(args?.issue?.key);
   if (!issueKey) return { result: true };
   const config = await getConfig();
-  const statusName = await targetStatusName(args?.transition?.to?.id);
-  const gated = (config.gatedStatuses || []).map((s) => s.toLowerCase());
-  if (!statusName || !gated.includes(statusName.toLowerCase())) return { result: true };
+  const status = await targetStatus(args?.transition?.to?.id);
+  if (!isGatedTarget(status, config)) return { result: true };
 
-  const [issue, analysis, profile] = await Promise.all([
-    jira.getIssue('app', issueKey, ['summary', 'labels', 'issuetype', 'status']),
+  const [issue, analysis, ecoIndex, profile] = await Promise.all([
+    jira.getIssue('app', issueKey, jira.ISSUE_FIELDS),
     getAnalysis(issueKey),
-    jira.getIssueProperty('app', issueKey, PROFILE_PROPERTY).catch(() => null)
+    getEcoIndex(issueKey),
+    jira.getIssueProperty('app', issueKey, PROFILE_PROPERTY)
   ]);
-  if (!isEco(issue, config) && !analysis && !profile) return { result: true };
+  if (!isEco(issue, config) && !analysis && !ecoIndex && !profile) return { result: true };
 
-  const ctx = { issueKey, analysis, statusName };
-  const gate = await evaluateGate(issueKey, { as: 'app', config, analysis, issue, storedProfile: !!profile, actorAccountId: args?.user?.accountId || null });
-  const actor = args?.user?.accountId || null;
-  if (gate.state === 'blocked') {
-    await recordGate(issueKey, 'GATE_BLOCKED', actor, `Release to "${statusName}" blocked: ${truncate(gate.reasons.join(' '), 400)}`, {
-      targetStatus: statusName,
-      reasons: gate.reasons,
-      pending: gate.pending.map((a) => ({ key: a.key, department: a.department }))
-    });
-    return { result: false, errorMessage: blockMessage(issueKey, gate), ctx };
-  }
-  await recordGate(issueKey, 'GATE_PASSED', actor, `Release to "${statusName}" allowed: all approvals done`, {
-    targetStatus: statusName,
-    approvals: (gate.approvals || []).map((a) => a.key),
-    warnings: gate.warnings
+  const gate = await evaluateGate(issueKey, {
+    as: 'app',
+    config,
+    analysis,
+    issue,
+    storedProfile: !!profile,
+    recordEvents: false,
+    timeoutMs: dl.budget(4000)
   });
-  return { result: true, ctx };
+  const targetName = status?.name || 'the target status';
+  const result = gate.state !== 'blocked';
+  return {
+    result,
+    ...(result ? {} : { errorMessage: blockMessage(issueKey, gate) }),
+    record: async () => {
+      await persistGateOutcome(issueKey, gate, { analysis, ecoIndex, config });
+      const actor = args?.user?.accountId || null;
+      if (result) {
+        await recordGate(issueKey, 'GATE_PASSED', actor, `Release to "${targetName}" allowed: all required approvals signed`, {
+          targetStatus: targetName,
+          revision: gate.revision?.id || null,
+          approvals: gate.approvals.filter((a) => a.current).map((a) => ({ key: a.key, signedBy: a.signedBy?.accountId || null })),
+          warnings: gate.warnings
+        });
+      } else {
+        await recordGate(issueKey, 'GATE_BLOCKED', actor, `Release to "${targetName}" blocked: ${truncate(gate.reasons.join(' '), 400)}`, {
+          targetStatus: targetName,
+          revision: gate.revision?.id || null,
+          reasons: gate.reasons,
+          pending: gate.pending.map((a) => ({ key: a.key, department: a.department, state: a.state }))
+        });
+      }
+    }
+  };
+}
+
+/** What to answer when the live check failed. */
+async function failurePolicy(issueKey, err) {
+  if (!issueKey) return { result: true };
+  const [analysis, ecoIndex, state] = await Promise.all([getAnalysis(issueKey), getEcoIndex(issueKey), getGateState(issueKey)]);
+  if (!analysis && !ecoIndex) return { result: true };
+  const revisionId = analysis?.revision?.id || ecoIndex?.revisionId || null;
+  if (state?.state === 'ready' && revisionId && state.revisionId === revisionId) return { result: true };
+  const known = state?.reasons?.length ? ` Last known: ${state.reasons.join(' ')}` : '';
+  return {
+    result: false,
+    errorMessage: truncate(`RippleGuard: ${issueKey} cannot be released. The release gate could not be checked (${err.message}); try again.${known}`, MAX_MESSAGE)
+  };
 }
 
 export async function productionGate(args) {
   const started = Date.now();
+  const dl = deadline(BUDGET_MS);
   const issueKey = normalizeIssueKey(args?.issue?.key);
   try {
-    const out = await withTimeout(evaluate(args), BUDGET_MS, 'production gate');
+    const out = await withTimeout(evaluate(args, dl), BUDGET_MS, 'production gate');
+    if (out.record) {
+      // Audit records never change the decision.
+      await withTimeout(out.record(), Math.max(RECORD_FLOOR_MS, dl.remaining()), 'gate records').catch((err) => logError('gate.record', err, { issueKey }));
+    }
     log('gate.evaluated', { issueKey, result: out.result, ms: Date.now() - started });
     return out.errorMessage ? { result: out.result, errorMessage: out.errorMessage } : { result: out.result };
   } catch (err) {
     logError('gate.error', err, { issueKey, ms: Date.now() - started });
-    // Fail closed only for a tracked ECO with known pending approvals (from KVS); otherwise fail open.
     try {
-      const analysis = issueKey ? await withTimeout(getAnalysis(issueKey), 1500, 'gate fallback') : null;
-      const pending = await withTimeout(cachedPending(analysis), 1500, 'gate fallback holds');
-      if (analysis && pending.length) {
-        return {
-          result: false,
-          errorMessage: truncate(`RippleGuard: ${issueKey} cannot be released. Last known pending approvals: ${pending.join(', ')}. (Live check unavailable: ${err.message})`, MAX_MESSAGE)
-        };
-      }
+      return await withTimeout(failurePolicy(issueKey, err), 2000, 'gate fallback');
     } catch (fallbackErr) {
       logError('gate.fallback', fallbackErr, { issueKey });
+      return { result: true };
     }
-    return { result: true };
   }
 }

@@ -32,10 +32,10 @@ Call **analyze-eco-impact** with `issueKey`. Summarise:
 Point out any conflicting ECO that touches the same part. That is the highest-value warning.
 
 ## 4. Route approvals
-Call **create-eco-approvals** only after an analysis exists and the user agrees. It is idempotent, so calling it again reuses existing sub-tasks.
+Call **create-eco-approvals** only after an analysis exists and the user agrees. It is idempotent, so calling it again reuses existing sub-tasks. If the ECO was edited since the analysis, it asks for a new analysis first; sign-offs for the old revision are then superseded.
 
 ## 5. Release readiness
-Call **get-eco-gate-status** with `issueKey`. If the ECO is blocked, list each pending approval with its department and assignee, and give every blocking reason verbatim.
+Call **get-eco-gate-status** with `issueKey`. If the ECO is blocked, list each outstanding approval with its department, assignee and state (pending, rejected or invalid), and give every blocking reason verbatim. Never suggest a way around the gate.
 
 ## Tone
 - Be concise and engineering-grade.

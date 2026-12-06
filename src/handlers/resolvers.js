@@ -6,8 +6,8 @@ import ResolverModule from '@forge/resolver';
 
 // Works with both the Forge bundler (default = class) and plain Node ESM/CJS interop (default = module.exports).
 const Resolver = ResolverModule.default || ResolverModule;
-import { adf } from '../domain/index.js';
-import { AppError, ErrorCodes, toErrorInfo, log, logError } from '../services/http.js';
+import { adf, changeRevision } from '../domain/index.js';
+import { AppError, ErrorCodes, deadline, mapLimitSettled, toErrorInfo, withTimeout, log, logError } from '../services/http.js';
 import * as jira from '../services/jira.js';
 import * as confluence from '../services/confluence.js';
 import * as jsm from '../services/jsm.js';
@@ -17,6 +17,8 @@ import { postRedlines } from '../services/redlineService.js';
 import { publishReport } from '../services/reportService.js';
 import { seedSample, resetSample, getSampleStatus } from '../services/seeder.js';
 import { getCapabilities, diagnostics } from '../services/capabilities.js';
+import { redactAnalysisForViewer } from '../services/visibility.js';
+import { reconcileHolds } from '../services/holds.js';
 import { isEco, loadIssue, getProfile, saveProfile, sanitizeProfile, PROFILE_PROPERTY } from '../services/ecoProfile.js';
 import {
   getConfig,
@@ -25,11 +27,19 @@ import {
   getAnalysis,
   listAnalyses,
   listHolds,
+  getGateState,
+  setGateState,
   appendLedgerSafe,
   getLedgerWithVerification,
   kvSet
 } from '../services/storage.js';
-import { normalizeIssueKey, quote, unique, chunk, statusCategoryOf } from '../services/util.js';
+import { normalizeIssueKey, unique, statusCategoryOf } from '../services/util.js';
+
+/** Forge cuts UI resolvers off after 25 s; these leave room for the gate check that follows. */
+const ANALYSIS_BUDGET_MS = 17000;
+const SIMULATE_BUDGET_MS = 18000;
+const DASHBOARD_BUDGET_MS = 18000;
+const DASHBOARD_LIVE_GATES = 8;
 
 const resolver = new Resolver();
 
@@ -67,44 +77,66 @@ async function ledgerSummary(ecoKey) {
     valid: !!verification?.valid,
     headHash: verification?.headHash || last?.hash || null,
     brokenAt: verification?.brokenAt ?? null,
+    anchor: verification?.anchor || null,
+    reason: verification?.reason || null,
     lastEvent: last ? { type: last.type, ts: last.ts, summary: last.summary } : null
   };
 }
 
-const publicGate = (g) => (g ? { state: g.state, reasons: g.reasons, pending: g.pending, warnings: g.warnings || [] } : null);
+const NOT_ECO_GATE = { state: 'not-eco', reasons: [], warnings: [], pending: [], approvals: [], revision: null, changes: [], checks: [] };
+
+const publicGate = (g) =>
+  g
+    ? {
+        state: g.state,
+        reasons: g.reasons || [],
+        warnings: g.warnings || [],
+        pending: g.pending || [],
+        approvals: g.approvals || [],
+        revision: g.revision || null,
+        changes: g.changes || [],
+        checks: g.checks || []
+      }
+    : null;
+
+const unavailableGate = (message) => ({ ...NOT_ECO_GATE, state: 'blocked', reasons: [`The release gate could not be evaluated: ${message}`] });
 
 /* ================================================================ panel */
 
 define('panel.getState', async (_p, context) => {
   rememberCloud(context);
   const issueKey = issueKeyFromContext(context);
+  const dl = deadline(20000);
   const config = await getConfig();
   const issue = await loadIssue('user', issueKey);
-  const [{ profile, stored }, analysis, capabilities] = await Promise.all([
+  const [{ profile, stored }, storedAnalysis, capabilities] = await Promise.all([
     getProfile('user', issue, config),
     getAnalysis(issueKey),
     getCapabilities().catch(() => ({ confluence: false, jsm: false, llm: false, teamworkGraph: false }))
   ]);
-  const eco = isEco(issue, config) || stored || !!analysis;
-  let gate = { state: 'not-eco', reasons: [], pending: [], warnings: [] };
-  let approvals = [];
-  let ledger = { count: 0, valid: true, headHash: null, brokenAt: null, lastEvent: null };
+  // The stored analysis was gathered with someone's permissions: show this viewer only what they can see.
+  const { analysis } = await redactAnalysisForViewer(storedAnalysis, { as: 'user' });
+  const eco = isEco(issue, config) || stored || !!storedAnalysis;
+  let gate = NOT_ECO_GATE;
+  let ledger = { count: 0, valid: true, headHash: null, brokenAt: null, anchor: null, reason: null, lastEvent: null };
   if (eco) {
-    const [g, l] = await Promise.all([
-      evaluateGate(issueKey, { as: 'user', config, analysis, issue, storedProfile: stored, actorAccountId: context.accountId }).catch((err) => {
+    [gate, ledger] = await Promise.all([
+      withTimeout(
+        evaluateGate(issueKey, { as: 'user', config, analysis, issue, storedProfile: stored, actorAccountId: context.accountId, timeoutMs: dl.budget(6000) }),
+        dl.budget(10000),
+        'release gate'
+      ).catch((err) => {
         logError('panel.gate', err, { issueKey });
-        return { state: 'blocked', reasons: [`Gate could not be evaluated: ${err.message}`], pending: [], warnings: [], approvals: [] };
+        return unavailableGate(err.message);
       }),
       ledgerSummary(issueKey).catch((err) => {
         // The ledger is secondary information: a KVS hiccup must not blank the whole panel.
         logError('panel.ledger', err, { issueKey });
-        return { count: 0, valid: false, headHash: null, brokenAt: null, lastEvent: null };
+        return { count: 0, valid: false, headHash: null, brokenAt: null, anchor: null, reason: 'The ledger could not be read.', lastEvent: null };
       })
     ]);
-    gate = g;
-    approvals = g.approvals || [];
-    ledger = l;
   }
+  const authors = [issue.fields?.reporter?.accountId, issue.fields?.creator?.accountId].filter(Boolean);
   return {
     issueKey,
     issueSummary: issue?.fields?.summary || '',
@@ -114,40 +146,67 @@ define('panel.getState', async (_p, context) => {
     profileStored: stored,
     analysis,
     gate: publicGate(gate),
-    approvals,
+    approvals: gate.approvals || [],
     ledgerSummary: ledger,
-    config: { frameworks: config.frameworks, departments: config.departments, gatedStatuses: config.gatedStatuses, aiNarratives: !!config.ai?.narratives },
+    viewer: { accountId: context.accountId || null, isAuthor: authors.includes(context.accountId) },
+    config: {
+      frameworks: config.frameworks,
+      departments: config.departments,
+      gatedStatuses: config.gatedStatuses,
+      gateDoneCategory: config.gateDoneCategory,
+      approvalPolicy: config.approvalPolicy,
+      aiNarratives: !!config.ai?.narratives
+    },
     capabilities
   };
 });
 
 define('panel.saveProfile', async (payload, context) => {
   const issueKey = issueKeyFromContext(context);
-  const before = await getAnalysis(issueKey);
+  const [before, config] = await Promise.all([getAnalysis(issueKey), getConfig()]);
   const profile = await saveProfile('user', issueKey, payload.profile);
+  let analysisStale = !!before;
+  try {
+    const issue = await loadIssue('user', issueKey);
+    const { profile: effective } = await getProfile('user', issue, config);
+    analysisStale = !!before && before.revision?.id !== changeRevision(effective).id;
+  } catch (err) {
+    logError('panel.saveProfile.revision', err, { issueKey });
+  }
+  if (analysisStale) {
+    // A cached "ready" must not survive a material change (the validator's failure policy reads it).
+    const state = await getGateState(issueKey);
+    if (state) await setGateState(issueKey, { ...state, state: 'unknown', reasons: ['The ECO profile changed after the last gate check.'] });
+  }
   await appendLedgerSafe(issueKey, {
     type: 'PROFILE_UPDATED',
     actorAccountId: context.accountId,
-    summary: `ECO profile updated: ${profile.currentPart || '?'}${profile.proposedPart ? ` → ${profile.proposedPart}` : ''} (${profile.changeType})`,
+    summary: `ECO profile updated: ${profile.currentPart || '?'}${profile.proposedPart ? ` → ${profile.proposedPart}` : ''} (${profile.changeType})${analysisStale ? '; the analysis and sign-offs are now out of date' : ''}`,
     data: {
       currentPart: profile.currentPart,
       proposedPart: profile.proposedPart,
       changeType: profile.changeType,
       fff: profile.fff,
+      interchangeable: profile.interchangeable,
       safetyCritical: profile.safetyCritical,
       regulated: profile.regulated,
       frameworks: profile.regulatoryFrameworks,
-      analysisStale: !!before
+      analysisStale
     }
   });
-  return { profile };
+  return { profile, analysisStale };
 });
 
 define('panel.runAnalysis', async (_p, context) => {
   rememberCloud(context);
   const issueKey = issueKeyFromContext(context);
-  const analysis = await runAnalysis({ issueKey, accountId: context.accountId, mode: 'user', cloudId: context.cloudId, force: true });
-  const gate = await evaluateGate(issueKey, { as: 'user', analysis, actorAccountId: context.accountId }).catch((err) => {
+  const dl = deadline(23000);
+  const analysis = await runAnalysis({ issueKey, accountId: context.accountId, mode: 'user', cloudId: context.cloudId, force: true, budgetMs: ANALYSIS_BUDGET_MS });
+  const gate = await withTimeout(
+    evaluateGate(issueKey, { as: 'user', analysis, actorAccountId: context.accountId, timeoutMs: dl.budget(4000) }),
+    dl.budget(5000),
+    'release gate'
+  ).catch((err) => {
     logError('panel.runAnalysis.gate', err);
     return null;
   });
@@ -157,7 +216,7 @@ define('panel.runAnalysis', async (_p, context) => {
 define('panel.createApprovals', async (_p, context) => {
   const issueKey = issueKeyFromContext(context);
   const res = await createApprovals({ issueKey, accountId: context.accountId, as: 'user' });
-  return { created: res.created, existing: res.existing, gate: publicGate(res.gate), warnings: res.warnings };
+  return { created: res.created, existing: res.existing, superseded: res.superseded, gate: publicGate(res.gate), warnings: res.warnings };
 });
 
 define('panel.postRedlines', async (payload, context) => {
@@ -175,64 +234,52 @@ define('panel.publishReport', async (payload, context) => {
 
 define('panel.getLedger', async (_p, context) => {
   const issueKey = issueKeyFromContext(context);
+  await loadIssue('user', issueKey); // permission check
   return getLedgerWithVerification(issueKey);
 });
 
 /* ================================================================= page */
 
+/** Gate column of the dashboard: the last recorded evaluation, or a live one for a few ECOs without it. */
+async function dashboardGates(entries, config, dl) {
+  const out = new Map();
+  const states = await mapLimitSettled(entries, 10, async (e) => [e.analysis.ecoKey, await getGateState(e.analysis.ecoKey)]);
+  for (const r of states) {
+    if (!r.ok) continue;
+    const [key, s] = r.value;
+    if (s?.state === 'ready' || s?.state === 'blocked') out.set(key, { gate: s.state, pending: s.pendingCount ?? null });
+  }
+  const unknown = entries.filter((e) => !out.has(e.analysis.ecoKey) && !e.released).slice(0, DASHBOARD_LIVE_GATES);
+  await mapLimitSettled(unknown, 4, async (e) => {
+    if (dl.remaining() < 3000) return;
+    const gate = await withTimeout(evaluateGate(e.analysis.ecoKey, { as: 'user', config, analysis: e.analysis, recordEvents: false }), dl.budget(5000), 'dashboard gate');
+    if (gate.state === 'ready' || gate.state === 'blocked') {
+      const missing = (e.analysis.departments || []).filter((d) => d.required && !gate.approvals.some((a) => a.current && a.department === d.id)).length;
+      out.set(e.analysis.ecoKey, { gate: gate.state, pending: gate.pending.length + missing });
+    }
+  });
+  return out;
+}
+
 define('page.getDashboard', async () => {
+  const dl = deadline(DASHBOARD_BUDGET_MS);
   const [analyses, holds, config, siteUrl] = await Promise.all([listAnalyses(500), listHolds({ max: 2000 }), getConfig(), jira.getSiteUrl('user')]);
   const keys = unique(analyses.map((a) => normalizeIssueKey(a.ecoKey)).filter(Boolean));
 
-  // Live status + permission filter: only ECOs the current user can see (one JQL per 50 keys, max 4 calls).
-  const visible = new Map();
-  let perKeyBudget = 20;
-  for (const part of chunk(keys, 50).slice(0, 4)) {
-    try {
-      const issues = await jira.searchJql('user', `key in (${part.join(',')})`, { fields: ['summary', 'status'], max: 50 });
-      for (const i of issues) visible.set(i.key, i);
-    } catch (err) {
-      // `key in (...)` fails as a whole when one key was deleted or is invisible: check keys one by one (bounded).
-      logError('dashboard.keys', err);
-      for (const key of part) {
-        if (perKeyBudget-- <= 0) break;
-        try {
-          const i = await jira.getIssue('user', key, ['summary', 'status']);
-          visible.set(i.key, i);
-        } catch {
-          /* deleted or not visible */
-        }
-      }
-    }
-  }
+  // Live status + permission filter: only ECOs the current user can see.
+  const fetched = await jira.bulkFetchIssues('user', keys, ['summary', 'status'], { timeoutMs: dl.budget(8000) });
+  const visible = new Map(fetched.issues.map((i) => [i.key, i]));
 
-  // One JQL for every RippleGuard approval → pending / total per ECO.
-  const perEco = new Map();
-  try {
-    const approvals = await jira.searchJql('user', `labels = ${quote(config.approvalLabel)} ORDER BY created DESC`, { fields: ['parent', 'status', 'summary', 'labels'], max: 300, pageSize: 100 });
-    for (const a of approvals) {
-      const parent = a.fields?.parent?.key || (String(a.fields?.summary || '').match(/approval:\s*([A-Z][A-Z0-9_]+-\d+)/) || [])[1];
-      if (!parent) continue;
-      const e = perEco.get(parent) || { pending: 0, total: 0 };
-      e.total++;
-      if (statusCategoryOf(a.fields?.status) !== 'done') e.pending++;
-      perEco.set(parent, e);
-    }
-  } catch (err) {
-    logError('dashboard.approvals', err);
-  }
+  const entries = analyses
+    .filter((a) => visible.has(a.ecoKey))
+    .map((a) => ({ analysis: a, issue: visible.get(a.ecoKey), released: statusCategoryOf(visible.get(a.ecoKey).fields?.status) === 'done' }));
+  entries.sort((x, y) => (y.analysis.risk?.score ?? -1) - (x.analysis.risk?.score ?? -1));
+  const gates = await dashboardGates(entries, config, dl);
 
-  const ecos = [];
-  for (const a of analyses) {
-    const issue = visible.get(a.ecoKey);
-    if (!issue) continue;
-    const appr = perEco.get(a.ecoKey);
+  const ecos = entries.map(({ analysis: a, issue, released }) => {
     const required = (a.departments || []).filter((d) => d.required).length;
-    const done = statusCategoryOf(issue.fields?.status) === 'done';
-    let gate = 'unknown';
-    if (appr) gate = appr.pending > 0 ? 'blocked' : appr.total >= required ? 'ready' : 'blocked';
-    else gate = required > 0 ? 'blocked' : 'ready';
-    ecos.push({
+    const g = gates.get(a.ecoKey);
+    return {
       key: a.ecoKey,
       url: jira.issueUrl(siteUrl, a.ecoKey),
       summary: issue.fields?.summary || a.ecoSummary || '',
@@ -240,18 +287,18 @@ define('page.getDashboard', async () => {
       statusCategory: statusCategoryOf(issue.fields?.status),
       riskScore: a.risk?.score ?? null,
       riskBand: a.risk?.band || null,
-      pendingApprovals: appr ? appr.pending : required,
-      gate,
-      released: done,
+      pendingApprovals: g ? (g.pending ?? (g.gate === 'ready' ? 0 : required)) : required,
+      gate: g?.gate || 'unknown',
+      released,
       updatedAt: a.createdAt,
       parts: a.parts?.all || [],
       conflicts: (a.impacts?.conflicts || []).length,
       documents: (a.impacts?.documents || []).length,
       tickets: (a.impacts?.tickets || []).length
-    });
-  }
-  ecos.sort((x, y) => (y.riskScore ?? -1) - (x.riskScore ?? -1));
-  const visibleHolds = holds.filter((h) => visible.has(h.ecoKey));
+    };
+  });
+
+  const visibleHolds = (await reconcileHolds(holds.filter((h) => visible.has(h.ecoKey)), { timeoutMs: dl.budget(4000) })).filter((h) => h.inactiveReason !== 'removed');
   const active = ecos.filter((e) => !e.released);
   const scored = active.filter((e) => typeof e.riskScore === 'number');
   return {
@@ -268,7 +315,7 @@ define('page.getDashboard', async () => {
 
 define('page.simulate', async (payload, context) => {
   rememberCloud(context);
-  return simulate(payload || {}, context.accountId, { mode: 'user', cloudId: context.cloudId });
+  return simulate(payload || {}, context.accountId, { mode: 'user', cloudId: context.cloudId, budgetMs: SIMULATE_BUDGET_MS });
 });
 
 define('page.convertToEco', async (payload, context) => {
@@ -356,25 +403,49 @@ define('page.getConfig', async () => {
   return { config, isAdmin };
 });
 
-define('page.saveConfig', async (payload, context) => {
-  if (!(await jira.isJiraAdmin())) throw new AppError(ErrorCodes.FORBIDDEN, 'Only Jira administrators can change RippleGuard settings.');
-  const input = payload.config;
-  if (!input || typeof input !== 'object') throw new AppError(ErrorCodes.VALIDATION, 'config is required');
+/** Reject settings that would silently break extraction or sign-off. */
+export function validateConfigInput(input) {
+  const invalid = (message) => new AppError(ErrorCodes.VALIDATION, message);
+  if (!input || typeof input !== 'object') throw invalid('config is required');
   if (input.partNumberPattern !== undefined) {
     try {
       new RegExp(String(input.partNumberPattern));
     } catch (e) {
-      throw new AppError(ErrorCodes.VALIDATION, `Part number pattern is not a valid regular expression: ${e.message}`);
+      throw invalid(`Part number pattern is not a valid regular expression: ${e.message}`);
     }
   }
   if (input.gatedStatuses !== undefined && (!Array.isArray(input.gatedStatuses) || input.gatedStatuses.some((s) => typeof s !== 'string'))) {
-    throw new AppError(ErrorCodes.VALIDATION, 'gatedStatuses must be a list of status names.');
+    throw invalid('gatedStatuses must be a list of status names.');
   }
   if (input.approvalLabel !== undefined && !/^[A-Za-z0-9_-]{2,50}$/.test(String(input.approvalLabel))) {
-    throw new AppError(ErrorCodes.VALIDATION, 'approvalLabel must be a single Jira label (letters, digits, - and _).');
+    throw invalid('approvalLabel must be a single Jira label (letters, digits, - and _).');
   }
+  if (input.gateDoneCategory !== undefined && typeof input.gateDoneCategory !== 'boolean') throw invalid('gateDoneCategory must be true or false.');
+  const policy = input.approvalPolicy;
+  if (policy === undefined) return;
+  if (!policy || typeof policy !== 'object') throw invalid('approvalPolicy must be an object.');
+  for (const flag of ['independentApprover', 'assigneeMustSign', 'requireHuman']) {
+    if (policy[flag] !== undefined && typeof policy[flag] !== 'boolean') throw invalid(`approvalPolicy.${flag} must be true or false.`);
+  }
+  if (policy.rejectionPattern !== undefined && policy.rejectionPattern !== '') {
+    let re;
+    try {
+      re = new RegExp(String(policy.rejectionPattern), 'i');
+    } catch (e) {
+      throw invalid(`The rejection pattern is not a valid regular expression: ${e.message}`);
+    }
+    if (['Done', 'Approved', 'Closed'].some((s) => re.test(s))) throw invalid('The rejection pattern matches normal completion statuses (Done, Approved, Closed), so no approval could ever pass.');
+  }
+}
+
+define('page.saveConfig', async (payload, context) => {
+  if (!(await jira.isJiraAdmin())) throw new AppError(ErrorCodes.FORBIDDEN, 'Only Jira administrators can change RippleGuard settings.');
+  const input = payload.config;
+  validateConfigInput(input);
   const previous = await getStoredConfig();
-  const config = await saveConfig({ ...previous, ...input });
+  const next = { ...previous, ...input };
+  if (input.approvalPolicy) next.approvalPolicy = { ...(previous.approvalPolicy || {}), ...input.approvalPolicy };
+  const config = await saveConfig(next);
   log('config.saved', { by: context.accountId });
   return { config };
 });
@@ -394,9 +465,9 @@ define('page.seedSample', async (payload, context) => {
   return seedSample({ projectKey: payload.projectKey, spaceId, serviceDeskId }, context.accountId);
 });
 
-define('page.resetSample', async () => resetSample());
+define('page.resetSample', async (_p, context) => resetSample(context.accountId));
 
-define('page.getSampleStatus', async () => getSampleStatus());
+define('page.getSampleStatus', async (_p, context) => getSampleStatus(context.accountId));
 
 define('page.getLedger', async (payload) => {
   const ecoKey = normalizeIssueKey(payload.ecoKey);
