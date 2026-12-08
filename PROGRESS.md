@@ -22,7 +22,8 @@
 | Backend correctness review | ✅ Done, 6 runtime bugs fixed (see log) | — |
 | README, screenshots, GIFs, diagrams | ✅ Done | `README.md`, `docs/assets/` |
 | Demo video script | ✅ Done | `docs/DEMO_SCRIPT.md` |
-| **Deploy to a real site + live end-to-end test** | ⏳ **NEXT** (needs `forge login`) | see Handover |
+| App registered (`forge register`), `app.rovo` block added, `forge lint` clean | ✅ Done 2026-12-09 | `manifest.yml` |
+| **Deploy to a real site + live end-to-end test** | ⏳ **NEXT** (`npm run deploy`, then `forge install`) | see Handover |
 | Record the demo video, YouTube upload, Devpost form | ⏳ Pending | — |
 | Marketplace listing submission (bonus) | ⏳ Pending | — |
 

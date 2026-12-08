@@ -103,7 +103,9 @@ modules:
       name: Check change impact for a part
       function: fn-check-impact
       actionVerb: GET
-      description: "Checks if a part number is on an active ECO hold. Returns the controlling ECO, status, risk score, replacement part and release-gate state. Use before purchasing, kitting or building with a part."
+      description: "Checks if a part number is on an active ECO hold. Returns the
+        controlling ECO, status, risk score, replacement part and release-gate
+        state. Use before purchasing, kitting or building with a part."
       inputs:
         partNumber:
           title: Part number
@@ -115,7 +117,8 @@ modules:
       name: List active ECO part holds
       function: fn-list-holds
       actionVerb: GET
-      description: "Lists every part on an active ECO hold with the controlling ECO, risk band and pending approvals."
+      description: "Lists every part on an active ECO hold with the controlling ECO,
+        risk band and pending approvals."
       inputs:
         limit:
           title: Limit
@@ -127,19 +130,23 @@ modules:
       name: Get ECO release gate status
       function: fn-gate-status
       actionVerb: GET
-      description: "Returns whether an ECO Jira work item may be released to production, with pending approvals and blocking reasons."
+      description: "Returns whether an ECO Jira work item may be released to
+        production, with pending approvals and blocking reasons."
       inputs:
         issueKey:
           title: ECO issue key
           type: string
           required: false
-          description: The Jira issue key of the ECO, for example ENG-42. Defaults to the current work item.
+          description: The Jira issue key of the ECO, for example ENG-42. Defaults to the
+            current work item.
 
     - key: simulate-part-change
       name: Simulate a part change
       function: fn-simulate
       actionVerb: GET
-      description: "What-if simulation of a part/design change without creating tickets: risk score 0-100 with factors, delay in days, change class, affected SOPs, supplier tickets and departments."
+      description: "What-if simulation of a part/design change without creating
+        tickets: risk score 0-100 with factors, delay in days, change class,
+        affected SOPs, supplier tickets and departments."
       inputs:
         currentPart:
           title: Current part number
@@ -155,13 +162,16 @@ modules:
           title: Change description
           type: string
           required: false
-          description: Free-text description of the change (material, supplier, tolerance, process...).
+          description: Free-text description of the change (material, supplier, tolerance,
+            process...).
 
     - key: analyze-eco-impact
       name: Analyze ECO impact
       function: fn-analyze
       actionVerb: UPDATE
-      description: "Runs and stores the full blast-radius analysis for an ECO work item: affected SOPs, open supplier/JSM tickets, conflicting ECOs, approvers, risk, delay and disposition."
+      description: "Runs and stores the full blast-radius analysis for an ECO work
+        item: affected SOPs, open supplier/JSM tickets, conflicting ECOs,
+        approvers, risk, delay and disposition."
       inputs:
         issueKey:
           title: ECO issue key
@@ -173,7 +183,9 @@ modules:
       name: Create ECO approval sub-tasks
       function: fn-approvals
       actionVerb: CREATE
-      description: "Creates the mandatory department approval sub-tasks (Quality, Procurement, Safety...) for an analysed ECO and assigns approvers. Idempotent."
+      description: "Creates the mandatory department approval sub-tasks (Quality,
+        Procurement, Safety...) for an analysed ECO and assigns approvers.
+        Idempotent."
       inputs:
         issueKey:
           title: ECO issue key
@@ -185,7 +197,8 @@ modules:
       name: Post SOP redline drafts
       function: fn-redlines
       actionVerb: CREATE
-      description: "Posts draft redline comments on every affected Confluence SOP showing the current specification versus the proposed one."
+      description: "Posts draft redline comments on every affected Confluence SOP
+        showing the current specification versus the proposed one."
       inputs:
         issueKey:
           title: ECO issue key
@@ -197,7 +210,9 @@ modules:
       name: Publish ECO audit report
       function: fn-audit-report
       actionVerb: CREATE
-      description: "Publishes an audit-ready ECO compliance report (ISO 9001 / ISO 13485 / FDA QMSR evidence) with the tamper-evident event ledger as a Confluence page."
+      description: "Publishes an audit-ready ECO compliance report (ISO 9001 / ISO
+        13485 / FDA QMSR evidence) with the tamper-evident event ledger as a
+        Confluence page."
       inputs:
         issueKey:
           title: ECO issue key
@@ -282,7 +297,7 @@ permissions:
     - storage:app
 
 app:
-  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+  id: ari:cloud:ecosystem::app/21f2c0b2-9edc-416d-9b7d-579d01ca8d5f
   runtime:
     name: nodejs22.x
     memoryMB: 512
@@ -294,3 +309,10 @@ app:
       required: false
   licensing:
     enabled: false
+  rovo:
+    tag: ripplegd
+    description: ECO impact radar for hardware change control
+    keywords:
+      - eco
+      - change-impact
+      - manufacturing
