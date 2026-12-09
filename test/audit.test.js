@@ -114,3 +114,24 @@ test('the autopilot consumer is wired the way @forge/events v2 delivers events',
   await pipelineConsumer({ body: { issueKey: 'ENG-1', accountId: 'u-eng' }, queueName: 'rippleguard-pipeline' }, {});
   assert.ok(site.comments.some((c) => c.key === 'ENG-1'));
 });
+
+test('a re-run by someone who sees fewer documents cannot drop a required approval', async () => {
+  const site = await setup();
+  const required = async () => (await getAnalysis('ENG-1')).departments.filter((d) => d.required).map((d) => d.id);
+  assert.ok((await required()).includes('manufacturing'));
+  site.currentUser = 'u-other';
+  site.hiddenPages.add('101');
+  site.hiddenPages.add('102');
+  await runAnalysis({ issueKey: 'ENG-1', accountId: 'u-other' });
+  assert.ok((await required()).includes('manufacturing'));
+  assert.ok((await required()).includes('documentControl'));
+});
+
+test('departments set as always required for a change type are required', async () => {
+  const site = installFakeSite();
+  await saveConfig(approverConfig({ requiredByChangeType: { design: ['regulatory'] } }));
+  seedEco(site);
+  const analysis = await runAnalysis({ issueKey: 'ENG-1', accountId: 'u-eng' });
+  assert.equal(analysis.profile.changeType, 'design');
+  assert.ok(analysis.departments.find((d) => d.id === 'regulatory').required);
+});

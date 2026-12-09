@@ -430,7 +430,7 @@ function buildPeople({ documents, tickets, config, workload }) {
  * `evidence` may be an object or a function of the computed `{ classification, departments }` (compliance evidence
  * depends on which approvals the routed departments already have). `excludeAccountIds` are never routed as approvers.
  */
-export async function computeAnalysis({ profile, impacts, config, evidence, excludeAccountIds = [] }) {
+export async function computeAnalysis({ profile, impacts, config, evidence, excludeAccountIds = [], stickyDepartments = [] }) {
   // Live open-workload numbers (Teamwork Graph / JQL) override anything stored on configured approvers.
   const load = new Map((impacts.people || []).filter((p) => typeof p.openWorkload === 'number').map((p) => [p.accountId, p.openWorkload]));
   const cfg = {
@@ -443,7 +443,7 @@ export async function computeAnalysis({ profile, impacts, config, evidence, excl
     )
   };
   const classification = await classifyChange(profile, impacts);
-  const departments = await determineDepartments(profile, classification, impacts, cfg, { excludeAccountIds });
+  const departments = await determineDepartments(profile, classification, impacts, cfg, { excludeAccountIds, stickyDepartments });
   const risk = await scoreRisk(profile, classification, impacts);
   const delay = await estimateDelay(classification, departments, impacts);
   const disposition = await recommendDisposition(profile, classification, risk);
@@ -598,7 +598,12 @@ export async function runAnalysis({ issueKey, accountId = null, mode = 'user', c
     };
   };
   const excludeAccountIds = config.approvalPolicy?.independentApprover ? unique([issue.fields?.reporter?.accountId, issue.fields?.creator?.accountId]) : [];
-  const computed = await computeAnalysis({ profile, impacts: gathered.impacts, config, evidence, excludeAccountIds });
+  // Requirements only ratchet up within a revision: someone who sees fewer documents can't weaken the gate.
+  const stickyDepartments = unique([
+    ...(ecoIndex?.requiredByRevision?.[revision.id] || []),
+    ...(prior?.revision?.id === revision.id ? (prior.departments || []).filter((d) => d.required).map((d) => d.id) : [])
+  ]);
+  const computed = await computeAnalysis({ profile, impacts: gathered.impacts, config, evidence, excludeAccountIds, stickyDepartments });
 
   const analysis = {
     id: `${ecoKey}-${Date.now()}`,
@@ -688,7 +693,8 @@ async function persistHolds({ analysis, issue, prior, ecoIndex, history, gate })
   }
   try {
     const revisions = history.some((r) => r.id === revision.id) ? history : [...history, { id: revision.id, number: revision.number }];
-    await updateEcoIndex(ecoKey, () => ({
+    await updateEcoIndex(ecoKey, (prev) => ({
+      requiredByRevision: Object.fromEntries([...Object.entries(prev.requiredByRevision || {}).filter(([id]) => id !== revision.id), [revision.id, required.map((d) => d.id)]].slice(-10)),
       ecoId: String(issue.id),
       parts: held,
       revisionId: revision.id,

@@ -95,7 +95,7 @@ function selectApprover(deptId, dept, im) {
  * @param {object} [config] Config (merged over defaults if partial)
  * @returns {Array<{id:string,label:string,required:boolean,reason:string,approver:{accountId:string,displayName:string,source:string}|null,leadDays:number}>}
  */
-export function determineDepartments(profile, classification, impacts, config, { excludeAccountIds = [] } = {}) {
+export function determineDepartments(profile, classification, impacts, config, { excludeAccountIds = [], stickyDepartments = [] } = {}) {
   const p = normalizeProfile(profile);
   const c = obj(classification);
   const im = normalizeImpacts(impacts);
@@ -161,6 +161,14 @@ export function determineDepartments(profile, classification, impacts, config, {
   // Document Control
   if (im.documents.length) {
     need.documentControl = `${plural(im.documents.length, 'controlled document')} affected: revisions, version control and distribution must be managed.`;
+  }
+
+  // The search sees only what the person running the analysis can see, so it must never be the only source.
+  for (const id of arr(cfg.requiredByChangeType?.[p.changeType])) {
+    need[id] = need[id] || `Required by your RippleGuard settings for every ${p.changeType} change.`;
+  }
+  for (const id of arr(stickyDepartments)) {
+    need[id] = need[id] || 'An earlier analysis of this same revision required this approval; re-running it cannot remove the requirement.';
   }
 
   const ids = [...DEPARTMENT_IDS.filter((id) => depts[id]), ...Object.keys(depts).filter((id) => !DEPARTMENT_IDS.includes(id))];

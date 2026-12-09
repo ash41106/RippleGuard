@@ -53,6 +53,8 @@ export const DEFAULT_CONFIG = deepFreeze({
     regulatory: { label: 'Regulatory Affairs', approvers: [], leadDays: 10 },
     documentControl: { label: 'Document Control', approvers: [], leadDays: 2 },
   },
+  // Departments that must always sign for a change type, whatever the document search finds.
+  requiredByChangeType: { design: [], material: [], supplier: [], process: [], documentation: [], labeling: [], software: [] },
   frameworks: ['ISO9001'],
   ai: { narratives: true, model: 'claude-haiku-4-5-20251001' },
   approvalLabel: 'rippleguard-approval',
@@ -148,6 +150,9 @@ export function mergeConfig(partial) {
     };
   }
   cfg.departments = depts;
+  for (const type of Object.keys(DEFAULT_CONFIG.requiredByChangeType)) {
+    cfg.requiredByChangeType[type] = [...new Set((cfg.requiredByChangeType[type] || []).filter((id) => depts[id]))];
+  }
   cfg.frameworks = (Array.isArray(cfg.frameworks) ? cfg.frameworks : [])
     .map((f) => normaliseFramework(f))
     .filter((f, i, a) => f && a.indexOf(f) === i);

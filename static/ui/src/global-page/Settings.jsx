@@ -27,6 +27,16 @@ function withDefaults(cfg) {
 
 const SAMPLE_TEXT = 'Replace BC-X200 with BC-Y350 on the ES-300 pack (see ENG-42). Also re-crimp TRM-08A in HSG-220 per ISO 9001 8.5.6.';
 
+const CHANGE_TYPES = [
+  ['design', 'Design'],
+  ['material', 'Material'],
+  ['supplier', 'Supplier / source'],
+  ['process', 'Process'],
+  ['documentation', 'Documentation only'],
+  ['labeling', 'Labeling'],
+  ['software', 'Firmware / software'],
+];
+
 export default function Settings() {
   const toast = useToast();
   const [state, setState] = useState({ loading: true, error: null, config: null, isAdmin: false });
@@ -222,6 +232,22 @@ export default function Settings() {
 
       <Card title="Part number pattern" icon="part" subtitle="Regular expression used to find part numbers in issues, pages and tickets">
         <RegexTester pattern={form.partNumberPattern} error={regexError} disabled={ro} onChange={(v) => set(['partNumberPattern'], v)} />
+      </Card>
+
+      <Card title="Always-required approvals" icon="approvals" subtitle="Departments that must sign every change of a type, even if the person running the analysis can’t see the documents that would call for them.">
+        <div className="rg-col" style={{ gap: 12 }}>
+          {CHANGE_TYPES.map(([type, label]) => (
+            <Field key={type} label={label}>
+              <MultiSelect
+                label={`Always required for ${label} changes`}
+                options={depts.map(([id, d]) => ({ value: id, label: d.label }))}
+                values={form.requiredByChangeType?.[type] || []}
+                disabled={ro}
+                onChange={(v) => set(['requiredByChangeType', type], v)}
+              />
+            </Field>
+          ))}
+        </div>
       </Card>
 
       <div className="rg-grid-2">

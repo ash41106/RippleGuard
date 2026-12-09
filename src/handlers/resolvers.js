@@ -437,6 +437,12 @@ export function validateConfigInput(input, previous = {}) {
     throw invalid('approvalLabel must be a single Jira label (letters, digits, - and _).');
   }
   if (input.gateDoneCategory !== undefined && typeof input.gateDoneCategory !== 'boolean') throw invalid('gateDoneCategory must be true or false.');
+  if (input.requiredByChangeType !== undefined) {
+    const map = input.requiredByChangeType;
+    if (!map || typeof map !== 'object' || Object.values(map).some((v) => !Array.isArray(v) || v.some((x) => typeof x !== 'string'))) {
+      throw invalid('requiredByChangeType must list department ids per change type.');
+    }
+  }
   const policy = input.approvalPolicy;
   if (policy === undefined) return;
   if (!policy || typeof policy !== 'object') throw invalid('approvalPolicy must be an object.');
