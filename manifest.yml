@@ -46,9 +46,7 @@ modules:
   consumer:
     - key: rippleguard-pipeline-consumer
       queue: rippleguard-pipeline
-      resolver:
-        function: pipeline-consumer
-        method: run-pipeline
+      function: pipeline-consumer
 
   # ─────────────────────────── Rovo ───────────────────────────
   rovo:agent:

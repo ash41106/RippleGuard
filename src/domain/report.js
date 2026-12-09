@@ -78,8 +78,9 @@ export function buildAuditReport(input) {
   const out = [];
   const band = str(risk.band) || 'low';
   const reqDepts = arr(a.departments).filter((d) => d && d.required);
-  const done = (deptId) => approvals.find((ap) => ap && ap.department === deptId);
-  const pendingCount = reqDepts.filter((d) => !(done(d.id) && done(d.id).done)).length;
+  const approvalFor = (deptId) => approvals.find((ap) => ap && ap.department === deptId && ap.current !== false && !ap.superseded);
+  const isSigned = (ap) => !!ap && (ap.state ? ap.state === 'approved' : !!ap.done);
+  const pendingCount = reqDepts.filter((d) => !isSigned(approvalFor(d.id))).length;
 
   // Header
   out.push(
@@ -218,8 +219,12 @@ export function buildAuditReport(input) {
       arr(a.departments)
         .filter((d) => d && d.required)
         .map((d) => {
-          const ap = done(d.id);
-          const signoff = ap ? (ap.done ? status('Green', 'Approved') : status('Yellow', ap.status || 'Pending')) : status('Grey', 'Not created');
+          const ap = approvalFor(d.id);
+          let signoff = status('Grey', 'Not created');
+          if (isSigned(ap)) signoff = status('Green', 'Approved');
+          else if (ap?.state === 'rejected') signoff = status('Red', 'Rejected');
+          else if (ap?.state === 'invalid') signoff = status('Red', 'Not accepted');
+          else if (ap) signoff = status('Yellow', ap.status || 'Pending');
           const who = ap && ap.assignee ? ap.assignee.displayName : d.approver ? d.approver.displayName : '';
           return [
             ap && ap.url ? `${x(d.label)} (${link(ap.url, ap.key, siteUrl)})` : x(d.label),

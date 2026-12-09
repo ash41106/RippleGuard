@@ -95,12 +95,21 @@ function selectApprover(deptId, dept, im) {
  * @param {object} [config] Config (merged over defaults if partial)
  * @returns {Array<{id:string,label:string,required:boolean,reason:string,approver:{accountId:string,displayName:string,source:string}|null,leadDays:number}>}
  */
-export function determineDepartments(profile, classification, impacts, config) {
+export function determineDepartments(profile, classification, impacts, config, { excludeAccountIds = [] } = {}) {
   const p = normalizeProfile(profile);
   const c = obj(classification);
   const im = normalizeImpacts(impacts);
   const cfg = isPlainObject(config) && isPlainObject(config.departments) ? config : mergeConfig(config);
   const depts = isPlainObject(cfg.departments) ? cfg.departments : DEFAULT_CONFIG.departments;
+  // The ECO author can't sign, so never route to them: the next eligible candidate is chosen instead.
+  const excluded = new Set(arr(excludeAccountIds));
+  const eligible = (id) => !excluded.has(id);
+  const candidates = {
+    ...im,
+    people: im.people.filter((x) => eligible(x.accountId)),
+    documents: im.documents.map((x) => (eligible(x.ownerAccountId) ? x : { ...x, ownerAccountId: null })),
+    tickets: im.tickets.map((x) => (eligible(x.assigneeAccountId) ? x : { ...x, assigneeAccountId: null })),
+  };
   const classI = c.changeClass === 'I';
   const requal = arr(c.requalification);
   const openSup = openSupplierTickets(im);
@@ -164,7 +173,7 @@ export function determineDepartments(profile, classification, impacts, config) {
       label: str(d.label) || id,
       required,
       reason: required ? need[id] : 'Not required for this change.',
-      approver: required ? selectApprover(id, d, im) : null,
+      approver: required ? selectApprover(id, { ...d, approvers: arr(d.approvers).filter((a) => eligible(a?.accountId)) }, candidates) : null,
       leadDays: Number.isFinite(lead) && lead >= 0 ? lead : 3,
     };
   });

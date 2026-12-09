@@ -16,7 +16,7 @@
 | Research: Forge APIs, competitors, domain | ✅ Done | `docs/research/` |
 | `manifest.yml` | ✅ Validated with Atlassian's `@forge/manifest` validator; all 25 scopes checked against the scope registry | `manifest.yml` |
 | Architecture & contracts | ✅ Done | `docs/ARCHITECTURE.md` |
-| Domain engine | ✅ Done; 92 unit + integration tests passing | `src/domain`, `test/` |
+| Domain engine | ✅ Done; 100 unit + integration tests passing | `src/domain`, `test/` |
 | Integration layer | ✅ Done; `npm run smoke` passes against a mocked Forge runtime | `src/services`, `src/handlers` |
 | Custom UI: issue panel + global page | ✅ Done; builds cleanly, light/dark, narrow widths | `static/ui` |
 | Backend correctness review | ✅ Done, 6 runtime bugs fixed (see log) | — |
@@ -66,6 +66,18 @@
 | `redlines:{KEY}` | redline bookkeeping |
 
 ## Log
+
+### 2026-12-09, Step 10: pre-submission audit (fixed, **not yet deployed**)
+Each defect has a failing-then-passing test in `test/audit.test.js`.
+- Audit report showed rejected, ineligible and earlier-revision approvals as **Approved**, and kept clause evidence from old revisions.
+- Gate: the approval label on a never-analysed ECO let it be released.
+- A hand-added `rg-superseded` label discarded a rejection.
+- After about 10 revisions the newest approvals were no longer loaded.
+- Redlines were not re-posted when the proposed part changed.
+- If the first-choice approver wrote the ECO, the approval was left unassigned instead of going to the next one.
+- Autopilot consumer used the deprecated v1 `resolver` wiring with `@forge/events` v2; now `function`. This may or may not be why autopilot never ran live.
+- Gate now warns when the analysis ran with an incomplete search.
+Still open: a deleted ECO keeps its hold if the delete event never arrives; departments depend on what the person running the analysis can see; 2 moderate transitive npm advisories (glob/minimatch).
 
 ### 2026-12-09, Step 9: live deployment and end-to-end test
 - Deployed to development, then production (v2.0.0), and installed on Jira and Confluence.

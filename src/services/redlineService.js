@@ -51,7 +51,7 @@ export async function postRedlines({ issueKey, accountId = null, as = 'user', pa
     }
     const page = await confluence.getPage(as, doc.id, { body: true, timeoutMs: 8000 });
     const prev = map[page.id];
-    if (prev && prev.version === page.version) {
+    if (prev && prev.version === page.version && (prev.currentPart ?? currentPart) === currentPart && (prev.proposedPart ?? proposedPart) === proposedPart) {
       return { skip: { pageId: page.id, title: page.title, reason: `Already redlined at version ${page.version} (comment ${prev.commentId}).` } };
     }
     const redline = await buildRedline({
@@ -81,7 +81,7 @@ export async function postRedlines({ issueKey, accountId = null, as = 'user', pa
   });
 
   if (posted.length) {
-    for (const p of posted) map[p.pageId] = { commentId: p.commentId, version: p.version, postedAt: new Date().toISOString() };
+    for (const p of posted) map[p.pageId] = { commentId: p.commentId, version: p.version, currentPart, proposedPart, postedAt: new Date().toISOString() };
     await setRedlineMap(issueKey, map);
     await appendLedgerSafe(issueKey, {
       type: 'REDLINES_POSTED',

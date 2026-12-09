@@ -1,0 +1,116 @@
+/**
+ * Regression tests for the defects found in the pre-submission audit.
+ */
+import { installFakeSite, seedEco, approverConfig, signAll } from './helpers/fakeForge.js';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runAnalysis } from '../src/services/analysis.js';
+import { createApprovals, evaluateGate } from '../src/services/approvalsService.js';
+import { postRedlines } from '../src/services/redlineService.js';
+import { publishReport } from '../src/services/reportService.js';
+import { saveConfig, getAnalysis, updateEcoIndex, getEcoIndex } from '../src/services/storage.js';
+import { saveProfile } from '../src/services/ecoProfile.js';
+import { productionGate } from '../src/handlers/validator.js';
+import { pipelineConsumer } from '../src/handlers/autopilot.js';
+
+async function setup({ config = {} } = {}) {
+  const site = installFakeSite();
+  await saveConfig(approverConfig(config));
+  seedEco(site);
+  await runAnalysis({ issueKey: 'ENG-1', accountId: 'u-eng', mode: 'user' });
+  await createApprovals({ issueKey: 'ENG-1', accountId: 'u-eng', as: 'user' });
+  return site;
+}
+const taskFor = (site, dept) => site.approvalsOf('ENG-1').find((t) => t.fields.labels.includes(`rg-dept-${dept}`) && !t.fields.labels.includes('rg-superseded'));
+const release = () => productionGate({ issue: { id: '10100', key: 'ENG-1' }, transition: { to: { id: '10001' } }, user: { accountId: 'u-eng' } });
+const changePart = async (proposedPart) => saveProfile('user', 'ENG-1', { ...(await getAnalysis('ENG-1')).profile, proposedPart });
+
+async function reportBody(site) {
+  const res = await publishReport({ issueKey: 'ENG-1', accountId: 'u-eng', spaceId: '9' });
+  return site.pages.get(res.pageId).body.storage.value;
+}
+const approvalsSection = (html) => html.split('Approvals and sign-offs')[1].split('<h2>')[0];
+
+test('audit report never shows a refused approval as Approved', async () => {
+  const site = await setup();
+  signAll(site, 'ENG-1', { only: (t) => !t.fields.labels.includes('rg-dept-quality') });
+  site.transition(taskFor(site, 'quality').key, 'Rejected', 'u-qa');
+  const html = await reportBody(site);
+  const row = approvalsSection(html).split('<tr>').find((r) => r.includes('>Quality'));
+  assert.match(row, /REJECTED/);
+  assert.doesNotMatch(row, /APPROVED/);
+  assert.doesNotMatch(html, /APPROVALS COMPLETE/);
+});
+
+test('audit report does not carry sign-offs of an earlier revision forward', async () => {
+  const site = await setup();
+  signAll(site, 'ENG-1');
+  assert.equal((await release()).result, true);
+  await changePart('ZZ-999');
+  const html = await reportBody(site);
+  assert.doesNotMatch(approvalsSection(html), /APPROVED/);
+  assert.doesNotMatch(html, /APPROVALS COMPLETE/);
+  assert.doesNotMatch(html, /All required department approvals complete/);
+  assert.match(html, /changed after it was analysed/);
+});
+
+test('the approval label cannot exempt a never-analysed ECO from the gate', async () => {
+  const site = installFakeSite();
+  await saveConfig(approverConfig());
+  seedEco(site);
+  site.issue('ENG-1').fields.labels = ['eco', 'rippleguard-approval'];
+  assert.equal((await release()).result, false);
+});
+
+test('a copied rg-superseded label cannot discard a rejection', async () => {
+  const site = await setup();
+  signAll(site, 'ENG-1', { only: (t) => !t.fields.labels.includes('rg-dept-quality') });
+  const task = taskFor(site, 'quality');
+  site.transition(task.key, 'Rejected', 'u-qa');
+  task.fields.labels.push('rg-superseded');
+  const again = await createApprovals({ issueKey: 'ENG-1', accountId: 'u-eng', as: 'user' });
+  assert.equal(again.created.length, 0);
+  assert.match((await evaluateGate('ENG-1', { as: 'user' })).reasons.join(' '), /refused/);
+});
+
+test('the newest approvals are still loaded after many revisions', async () => {
+  const site = await setup();
+  const old = Array.from({ length: 70 }, (_, i) => String(1000 + i));
+  await updateEcoIndex('ENG-1', (prev) => ({ approvalIds: [...old, ...prev.approvalIds] }));
+  assert.ok((await getEcoIndex('ENG-1')).approvalIds.length > 60);
+  site.fail(/POST \/rest\/api\/3\/search\/jql/, 500);
+  signAll(site, 'ENG-1');
+  assert.equal((await evaluateGate('ENG-1', { as: 'user' })).state, 'ready');
+});
+
+test('redlines are posted again when the proposed part changes', async () => {
+  await setup();
+  assert.ok((await postRedlines({ issueKey: 'ENG-1', accountId: 'u-eng' })).posted.length);
+  assert.equal((await postRedlines({ issueKey: 'ENG-1', accountId: 'u-eng' })).posted.length, 0);
+  await changePart('ZZ-999');
+  await runAnalysis({ issueKey: 'ENG-1', accountId: 'u-eng' });
+  assert.ok((await postRedlines({ issueKey: 'ENG-1', accountId: 'u-eng' })).posted.length);
+});
+
+test('when the first-choice approver wrote the ECO, the next configured approver is routed', async () => {
+  const config = approverConfig();
+  config.departments.quality.approvers = [{ accountId: 'u-eng' }, { accountId: 'u-qa' }];
+  const site = installFakeSite();
+  await saveConfig(config);
+  seedEco(site);
+  const analysis = await runAnalysis({ issueKey: 'ENG-1', accountId: 'u-eng' });
+  assert.equal(analysis.departments.find((d) => d.id === 'quality').approver.accountId, 'u-qa');
+});
+
+test('the autopilot consumer is wired the way @forge/events v2 delivers events', async () => {
+  const manifest = readFileSync(new URL('../manifest.yml', import.meta.url), 'utf8');
+  const block = manifest.split(/\n {2}consumer:\n/)[1].split(/\n {2}# /)[0];
+  assert.match(block, /function: pipeline-consumer/);
+  assert.doesNotMatch(block, /resolver:/);
+  const site = installFakeSite();
+  await saveConfig(approverConfig());
+  seedEco(site);
+  await pipelineConsumer({ body: { issueKey: 'ENG-1', accountId: 'u-eng' }, queueName: 'rippleguard-pipeline' }, {});
+  assert.ok(site.comments.some((c) => c.key === 'ENG-1'));
+});

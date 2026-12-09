@@ -289,7 +289,7 @@ test('autopilot creates nothing for a user who may not create work items', async
   const site = await setup({ analysis: false });
   site.projectPermissions.set('u-other', new Set(['BROWSE_PROJECTS']));
   site.currentUser = 'u-other';
-  await pipelineConsumer({ call: { functionKey: 'run-pipeline', payload: { body: { issueKey: 'ENG-1', accountId: 'u-other' } } }, context: {} }, {});
+  await pipelineConsumer({ body: { issueKey: 'ENG-1', accountId: 'u-other' } }, {});
   assert.equal(site.approvalsOf('ENG-1').length, 0);
   assert.equal(site.comments.filter((c) => c.key === 'ENG-1').length, 0);
   assert.ok((await kvList('analysis:')).length === 1);

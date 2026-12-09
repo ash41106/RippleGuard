@@ -5,7 +5,7 @@ import { buildAuditReport, mapCompliance } from '../domain/index.js';
 import { AppError, ErrorCodes, log, logError } from './http.js';
 import * as jira from './jira.js';
 import * as confluence from './confluence.js';
-import { listApprovals } from './approvalsService.js';
+import { evaluateGate } from './approvalsService.js';
 import { redactAnalysisForViewer } from './visibility.js';
 import { getConfig, getAnalysis, getLedgerWithVerification, appendLedgerSafe, addReport } from './storage.js';
 import { stamp } from './util.js';
@@ -40,11 +40,11 @@ export async function publishReport({ issueKey, accountId = null, spaceId = null
   const analysis = await getAnalysis(issueKey);
   if (!analysis) throw new AppError(ErrorCodes.VALIDATION, `Run the impact analysis on ${issueKey} before publishing a report.`);
   const config = await getConfig();
-  const [{ events, verification }, approvals, siteUrl] = await Promise.all([
+  const [{ events, verification }, gate, siteUrl] = await Promise.all([
     getLedgerWithVerification(issueKey),
-    listApprovals(as, issueKey, config).catch((err) => {
+    evaluateGate(issueKey, { as, config, recordEvents: false }).catch((err) => {
       logError('report.approvals', err);
-      return [];
+      return null;
     }),
     jira.getSiteUrl(as)
   ]);
@@ -55,16 +55,20 @@ export async function publishReport({ issueKey, accountId = null, spaceId = null
     if (confluence.isUnavailable(err)) throw new AppError(ErrorCodes.PRODUCT_UNAVAILABLE, 'Confluence is not available, or you cannot access the chosen space.');
     throw err;
   }
-  // Evidence moves on after the analysis was stored (redlines, release); recompute the clause matrix from the live ledger.
-  const types = new Set((events || []).map((e) => e.type));
-  const priorEvidence = new Set((analysis.compliance || []).flatMap((r) => r.evidence || []));
+  // Evidence moves on after the analysis was stored (redlines, release); recompute the clause matrix from live state.
+  // Sign-offs come from the gate, which only counts current, eligible approvals of the analysed revision.
+  const approvals = gate?.approvals || [];
+  const current = approvals.filter((a) => a.genuine && a.current);
+  const required = (analysis.departments || []).filter((d) => d.required);
+  const stale = !!gate?.changes?.length;
+  const parts = analysis.parts || {};
   let liveCompliance = analysis.compliance;
   try {
     liveCompliance = mapCompliance(analysis.profile, analysis.classification, {
       analyzed: true,
-      approvalsCreated: types.has('APPROVALS_CREATED'),
-      approvalsComplete: types.has('GATE_PASSED') || priorEvidence.has('All required department approvals complete'),
-      redlinesPosted: types.has('REDLINES_POSTED'),
+      approvalsCreated: current.length > 0,
+      approvalsComplete: !stale && current.length > 0 && current.every((a) => a.state === 'approved') && required.every((d) => current.some((a) => a.department === d.id)),
+      redlinesPosted: (events || []).some((e) => e.type === 'REDLINES_POSTED' && e.data?.proposedPart === parts.proposed && e.data?.currentPart === parts.current),
       reportPublished: true
     });
   } catch (err) {
@@ -75,6 +79,10 @@ export async function publishReport({ issueKey, accountId = null, spaceId = null
   if (restricted) {
     shown.warnings = [...(shown.warnings || []), `${restricted.documents + restricted.tickets + restricted.conflicts} item(s) were withheld from this report because the publisher cannot view them.`];
   }
+  const notes = [];
+  if (!gate) notes.push('Approvals could not be read when this report was generated; none are shown as signed.');
+  if (stale) notes.push(`${issueKey} changed after it was analysed. Earlier sign-offs do not count; re-run the analysis before relying on this report.`);
+  if (notes.length) shown.warnings = [...notes, ...(shown.warnings || [])];
   const built = await buildAuditReport({ analysis: shown, ledger: events, verification, approvals, siteUrl });
   const title = `ECO Audit Report — ${issueKey} — ${stamp()}`;
   const page = await confluence.createPageUnique(as, { spaceId: targetSpace, title, storage: built.storageBody });

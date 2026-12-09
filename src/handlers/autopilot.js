@@ -8,10 +8,6 @@
  *  - an issue is deleted → holds are released
  *  - the autopilot label is added to an ECO → the full pipeline is queued
  */
-import ResolverModule from '@forge/resolver';
-
-// Works with both the Forge bundler (default = class) and plain Node ESM/CJS interop (default = module.exports).
-const Resolver = ResolverModule.default || ResolverModule;
 import { Queue } from '@forge/events';
 import { adf } from '../domain/index.js';
 import * as jira from '../services/jira.js';
@@ -258,13 +254,11 @@ async function runPipeline(body) {
   log('autopilot.done', { issueKey, ms: Date.now() - started, errors: errors.length });
 }
 
-const consumer = new Resolver();
-consumer.define('run-pipeline', async ({ payload }) => {
+/** @forge/events v2 consumer: the pushed body arrives as `event.body`. Never throws (no redelivery of a half-run pipeline). */
+export async function pipelineConsumer(event) {
   try {
-    await runPipeline(payload?.body && payload.body.issueKey ? payload.body : payload);
+    await runPipeline(event?.body);
   } catch (err) {
     logError('autopilot.consumer', err);
   }
-});
-
-export const pipelineConsumer = consumer.getDefinitions();
+}

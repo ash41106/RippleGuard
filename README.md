@@ -12,7 +12,7 @@
   <img alt="Teamwork Graph" src="https://img.shields.io/badge/Teamwork-Graph-E2B203?style=for-the-badge"/>
 </p>
 <p>
-  <img alt="Tests" src="https://img.shields.io/badge/tests-92%20passing-22A06B?style=flat-square"/>
+  <img alt="Tests" src="https://img.shields.io/badge/tests-100%20passing-22A06B?style=flat-square"/>
   <img alt="Node" src="https://img.shields.io/badge/node-22%2B-339933?style=flat-square&logo=node.js&logoColor=white"/>
   <img alt="React" src="https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=black"/>
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square"/>
@@ -256,7 +256,7 @@ forge install -e production --site <your-site>.atlassian.net --product jira
 ## 🧪 Quality
 
 ```bash
-npm test          # 92 tests: domain engine + integration tests on an in-memory Jira/Confluence/KVS (node:test)
+npm test          # 100 tests: domain engine + integration tests on an in-memory Jira/Confluence/KVS (node:test)
 npm run smoke     # end-to-end smoke of every service against a mocked Forge runtime
 npm run build     # both Custom UI bundles
 ```

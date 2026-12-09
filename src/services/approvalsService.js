@@ -119,7 +119,8 @@ async function loadApprovals(as, ecoKey, config, { ecoIndex, timeoutMs } = {}) {
     logError('approvals.search', found.error, { ecoKey });
     if (!recorded.length) throw found.error;
   }
-  const ids = unique([...recorded, ...found.ids]).slice(0, MAX_APPROVALS);
+  // Never cap the recorded ids: the newest approvals are at the end of the list (the index itself keeps 200).
+  const ids = unique([...recorded, ...found.ids]);
   const index = new Map();
   if (!ids.length) return { approvals: [], index };
   const [fetched, records] = await Promise.all([
@@ -166,7 +167,8 @@ async function loadApprovals(as, ecoKey, config, { ecoIndex, timeoutMs } = {}) {
       a.department = rec.department || a.department;
       a.departmentLabel = departmentLabelOf(config, a.department, rec.departmentLabel || a.departmentLabel);
       a.revision = rec.revision || null;
-      a.superseded = !!rec.superseded || a.superseded;
+      // Only the creation record decides this: anyone can add the label, e.g. to discard a rejection.
+      a.superseded = !!rec.superseded;
     }
     mine.push(a);
   }
@@ -209,7 +211,9 @@ export async function evaluateGate(issueKey, opts = {}) {
   ]);
   const ecoKey = issue?.key || issueKey;
   const { profile, stored } = await getProfile(as, issue, config);
-  if (!isEco(issue, config) && !stored && !opts.storedProfile && !analysis && !ecoIndex) return notEcoGate();
+  // The approval label is only a hint: only a task RippleGuard created is exempt, so labelling an ECO can't exempt it.
+  const isTask = issue?.id ? !!(await getApprovalIndex(String(issue.id)).catch(() => null)) : false;
+  if (isTask || (!isEco(issue, { ...config, approvalLabel: '' }) && !stored && !opts.storedProfile && !analysis && !ecoIndex)) return notEcoGate();
 
   const current = changeRevision(profile);
   const loaded = opts.loaded || (await loadApprovals(as, ecoKey, config, { ecoIndex, timeoutMs: opts.timeoutMs }));
@@ -293,6 +297,10 @@ export async function evaluateGate(issueKey, opts = {}) {
           : `${a.departmentLabel} approval pending (${a.key}, ${a.assignee?.displayName ? `assignee: ${a.assignee.displayName}` : 'unassigned'}, status: ${a.status}).`
       );
     } else reasons.push(`${a.stateReason || `${a.departmentLabel} approval is ${a.state}.`} (${a.key})`);
+  }
+
+  if (analysis && (analysis.capabilities?.confluence === false || (analysis.warnings || []).some((w) => /search (for open tickets )?failed|not searched/i.test(w)))) {
+    warnings.push('The impact analysis ran with an incomplete search, so departments may be missing. Re-run it before relying on this gate.');
   }
 
   const conflicts = analysis?.impacts?.conflicts || [];
