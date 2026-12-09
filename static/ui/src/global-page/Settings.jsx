@@ -6,7 +6,7 @@ import { FRAMEWORKS } from '../shared/components/ecoFields.jsx';
 import { PageHead } from './common.jsx';
 
 const MODELS = [
-  { value: 'claude-haiku-5-5', label: 'Claude Haiku (fast, low cost)' },
+  { value: 'claude-haiku-4-5-20251001', label: 'Claude Haiku (fast, low cost)' },
   { value: 'claude-sonnet-5-5', label: 'Claude Sonnet (richer narratives)' },
 ];
 // Mirrors src/domain/config.js DEFAULT_REJECTION_PATTERN (read-only here: the backend owns it).
@@ -232,7 +232,7 @@ export default function Settings() {
           <div className="rg-col" style={{ gap: 16 }}>
             <Toggle checked={form.ai?.narratives} disabled={ro} onChange={(v) => set(['ai', 'narratives'], v)} label="Generate AI narratives" description="Off: a deterministic template is used instead. Runs on Forge LLM; no data leaves Atlassian." />
             <Field label="Model" htmlFor="ai-model">
-              <Select id="ai-model" value={form.ai?.model || 'claude-haiku-5-5'} disabled={ro || !form.ai?.narratives} onChange={(e) => set(['ai', 'model'], e.target.value)} options={MODELS} />
+              <Select id="ai-model" value={form.ai?.model || 'claude-haiku-4-5-20251001'} disabled={ro || !form.ai?.narratives} onChange={(e) => set(['ai', 'model'], e.target.value)} options={MODELS} />
             </Field>
           </div>
         </Card>

@@ -54,7 +54,7 @@ export const DEFAULT_CONFIG = deepFreeze({
     documentControl: { label: 'Document Control', approvers: [], leadDays: 2 },
   },
   frameworks: ['ISO9001'],
-  ai: { narratives: true, model: 'claude-haiku-5-5' },
+  ai: { narratives: true, model: 'claude-haiku-4-5-20251001' },
   approvalLabel: 'rippleguard-approval',
   // Gate every transition into a status of the "Done" category, not only the named gatedStatuses.
   gateDoneCategory: true,

@@ -12,7 +12,9 @@ export function setChat(fn) {
   chatImpl = fn || forgeChat;
 }
 
-const DEFAULT_MODEL = 'claude-haiku-5-5';
+const DEFAULT_MODEL = 'claude-haiku-4-5-20251001';
+// claude-haiku-5-5 reasons before answering and can spend the whole budget with no visible text.
+const NO_REASONING_MODEL = 'claude-haiku-4-5-20251001';
 
 /** Normalise `choices[0].message.content` (string or content parts) to text. */
 export function responseText(res) {
@@ -67,7 +69,8 @@ async function completeWithRetry(messages, opts = {}) {
     // The retry shares the caller's deadline; it never extends it.
     const left = total - (Date.now() - started);
     if (left < 2500) throw err;
-    return complete(messages, { ...opts, maxTokens: Math.min((opts.maxTokens || 400) * 3, 3000), timeoutMs: left });
+    const model = opts.model && opts.model !== NO_REASONING_MODEL ? NO_REASONING_MODEL : opts.model;
+    return complete(messages, { ...opts, model, maxTokens: Math.min((opts.maxTokens || 400) * (model === opts.model ? 3 : 1), 3000), timeoutMs: left });
   }
 }
 

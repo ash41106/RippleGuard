@@ -28,7 +28,7 @@ test('DEFAULT_CONFIG matches the contract and is frozen', () => {
   assert.equal(DEFAULT_CONFIG.departments.regulatory.leadDays, 10);
   assert.equal(DEFAULT_CONFIG.departments.documentControl.label, 'Document Control');
   assert.deepEqual(DEFAULT_CONFIG.frameworks, ['ISO9001']);
-  assert.equal(DEFAULT_CONFIG.ai.model, 'claude-haiku-5-5');
+  assert.equal(DEFAULT_CONFIG.ai.model, 'claude-haiku-4-5-20251001');
   assert.equal(DEFAULT_CONFIG.approvalLabel, 'rippleguard-approval');
   assert.ok(Object.isFrozen(DEFAULT_CONFIG.departments.quality));
 });
@@ -45,7 +45,7 @@ test('mergeConfig deep merges, replaces arrays and returns a mutable copy', () =
   assert.deepEqual(cfg.departments.quality.approvers, [{ accountId: 'a1', displayName: 'Ann' }]);
   assert.equal(cfg.departments.procurement.leadDays, 5);
   assert.equal(cfg.ai.narratives, false);
-  assert.equal(cfg.ai.model, 'claude-haiku-5-5');
+  assert.equal(cfg.ai.model, 'claude-haiku-4-5-20251001');
   cfg.frameworks.push('ISO13485');
   assert.deepEqual(DEFAULT_CONFIG.frameworks, ['ISO9001']);
 });

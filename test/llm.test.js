@@ -19,10 +19,12 @@ const analysis = {
 const config = { ai: { narratives: true, model: 'claude-haiku-5-5' } };
 const reply = (content, finish = 'stop') => ({ choices: [{ finish_reason: finish, message: { content } }] });
 
-test('empty first answer is retried with a larger token budget', async () => {
+test('empty first answer is retried on the non-reasoning model', async () => {
   installFakeSite();
   const budgets = [];
-  setChat(async ({ max_completion_tokens }) => {
+  const models = [];
+  setChat(async ({ model, max_completion_tokens }) => {
+    models.push(model);
     budgets.push(max_completion_tokens);
     return budgets.length === 1 ? reply('', 'length') : reply('Grounded narrative.');
   });
@@ -30,7 +32,8 @@ test('empty first answer is retried with a larger token budget', async () => {
   assert.equal(n.source, 'llm');
   assert.equal(n.text, 'Grounded narrative.');
   assert.equal(budgets.length, 2);
-  assert.ok(budgets[1] > budgets[0]);
+  assert.equal(models[0], 'claude-haiku-5-5');
+  assert.equal(models[1], 'claude-haiku-4-5-20251001');
 });
 
 test('persistent empty answers fall back to the template and name the finish reason', async () => {
