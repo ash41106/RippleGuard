@@ -18,7 +18,7 @@ import { publishReport } from '../services/reportService.js';
 import { seedSample, resetSample, getSampleStatus } from '../services/seeder.js';
 import { getCapabilities, diagnostics } from '../services/capabilities.js';
 import { redactAnalysisForViewer } from '../services/visibility.js';
-import { reconcileHolds } from '../services/holds.js';
+import { reconcileHolds, syncEcoStatus } from '../services/holds.js';
 import { isEco, loadIssue, getProfile, saveProfile, sanitizeProfile, PROFILE_PROPERTY } from '../services/ecoProfile.js';
 import {
   getConfig,
@@ -117,6 +117,11 @@ define('panel.getState', async (_p, context) => {
   // The stored analysis was gathered with someone's permissions: show this viewer only what they can see.
   const { analysis } = await redactAnalysisForViewer(storedAnalysis, { as: 'user' });
   const eco = isEco(issue, config) || stored || !!storedAnalysis;
+  // Jira's issue events are not guaranteed to arrive; when the panel sees a tracked ECO in a Done status, record the release itself (idempotent).
+  const issueStatus = issue?.fields?.status;
+  if (storedAnalysis && issueStatus?.statusCategory?.key) {
+    await syncEcoStatus(issueKey, { statusName: issueStatus.name || null, statusCategory: statusCategoryOf(issueStatus), actorAccountId: context.accountId || null, source: 'panel' }).catch((err) => logError('panel.syncStatus', err, { issueKey }));
+  }
   let gate = NOT_ECO_GATE;
   let ledger = { count: 0, valid: true, headHash: null, brokenAt: null, anchor: null, reason: null, lastEvent: null };
   if (eco) {

@@ -102,6 +102,7 @@ async function reevaluate(ecoKey) {
 
 export async function issueTrigger(event, context) {
   try {
+    log('trigger.event', { type: event?.eventType || null, issueKey: event?.issue?.key || null });
     const issueKey = normalizeIssueKey(event?.issue?.key);
     if (!issueKey || event?.selfGenerated) return;
     const actor = event.atlassianId || event.user?.accountId || null;
