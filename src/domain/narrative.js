@@ -130,7 +130,8 @@ export function narrativeFacts(analysis) {
     approvals: arr(a.departments).filter((d) => d && d.required).map((d) => ({ department: d.label, approver: d.approver ? d.approver.displayName : null })),
     delayDays: Number(delay.days) || 0,
     effectivity: obj(disp.effectivity).type || p.effectivity.type,
-    disposition: arr(disp.items).map((x) => ({ location: x.location, qty: x.qty, recommendation: x.recommendation })),
+    effectivityAdvice: str(obj(disp.effectivity).advice) || null,
+    disposition: arr(disp.items).filter((x) => Number(x.qty) > 0).map((x) => ({ location: x.location, qty: x.qty, recommendation: x.recommendation })),
   };
 }
 
@@ -148,6 +149,9 @@ export function buildNarrativeMessages(analysis) {
     '- Use only the facts in the JSON. Do not invent part numbers, documents, people, quantities, dates, standards or numbers.',
     '- If a fact is missing or null, leave it out; never guess.',
     '- Cover, in order: what changes and its class, the blast radius, the risk score and its main drivers, required sign-offs and schedule impact, conflicts, and the disposition.',
+    '- Only entries in "conflicts" are conflicting ECOs. Open supplier orders and other tickets are not conflicts.',
+    '- Never say an effectivity "applies" or is "used" when effectivityAdvice says it is not appropriate; say the declared effectivity is not appropriate and name what the advice recommends.',
+    '- Mention disposition only for locations listed in "disposition"; if it is empty, say stock quantities still need to be recorded.',
     '- Use precise engineering language (form/fit/function, interchangeability, effectivity, disposition).',
   ].join('\n');
   const user = `FACTS (JSON):\n${JSON.stringify(narrativeFacts(analysis))}\n\nWrite the briefing now.`;

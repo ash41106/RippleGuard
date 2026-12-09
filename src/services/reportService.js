@@ -1,7 +1,7 @@
 /**
  * Publish an audit-ready ECO report to Confluence and link it from the ECO.
  */
-import { buildAuditReport } from '../domain/index.js';
+import { buildAuditReport, mapCompliance } from '../domain/index.js';
 import { AppError, ErrorCodes, log, logError } from './http.js';
 import * as jira from './jira.js';
 import * as confluence from './confluence.js';
@@ -55,8 +55,23 @@ export async function publishReport({ issueKey, accountId = null, spaceId = null
     if (confluence.isUnavailable(err)) throw new AppError(ErrorCodes.PRODUCT_UNAVAILABLE, 'Confluence is not available, or you cannot access the chosen space.');
     throw err;
   }
+  // Evidence moves on after the analysis was stored (redlines, release); recompute the clause matrix from the live ledger.
+  const types = new Set((events || []).map((e) => e.type));
+  const priorEvidence = new Set((analysis.compliance || []).flatMap((r) => r.evidence || []));
+  let liveCompliance = analysis.compliance;
+  try {
+    liveCompliance = mapCompliance(analysis.profile, analysis.classification, {
+      analyzed: true,
+      approvalsCreated: types.has('APPROVALS_CREATED'),
+      approvalsComplete: types.has('GATE_PASSED') || priorEvidence.has('All required department approvals complete'),
+      redlinesPosted: types.has('REDLINES_POSTED'),
+      reportPublished: true
+    });
+  } catch (err) {
+    logError('report.compliance', err);
+  }
   // The report is readable by whoever can open the page: include only what the publisher can see.
-  const { analysis: shown, restricted } = await redactAnalysisForViewer(analysis, { as });
+  const { analysis: shown, restricted } = await redactAnalysisForViewer({ ...analysis, compliance: liveCompliance }, { as });
   if (restricted) {
     shown.warnings = [...(shown.warnings || []), `${restricted.documents + restricted.tickets + restricted.conflicts} item(s) were withheld from this report because the publisher cannot view them.`];
   }
