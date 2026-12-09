@@ -9,7 +9,8 @@ import { runAnalysis } from '../src/services/analysis.js';
 import { createApprovals, evaluateGate } from '../src/services/approvalsService.js';
 import { postRedlines } from '../src/services/redlineService.js';
 import { publishReport } from '../src/services/reportService.js';
-import { saveConfig, getAnalysis, updateEcoIndex, getEcoIndex } from '../src/services/storage.js';
+import { saveConfig, getAnalysis, updateEcoIndex, getEcoIndex, listHolds } from '../src/services/storage.js';
+import { uiResolver } from '../src/handlers/resolvers.js';
 import { saveProfile } from '../src/services/ecoProfile.js';
 import { productionGate } from '../src/handlers/validator.js';
 import { pipelineConsumer } from '../src/handlers/autopilot.js';
@@ -134,4 +135,18 @@ test('departments set as always required for a change type are required', async 
   const analysis = await runAnalysis({ issueKey: 'ENG-1', accountId: 'u-eng' });
   assert.equal(analysis.profile.changeType, 'design');
   assert.ok(analysis.departments.find((d) => d.id === 'regulatory').required);
+});
+
+test('an administrator can lift the hold of a deleted ECO, and nobody can lift one for an existing ECO', async () => {
+  const site = await setup();
+  const call = (name, payload = {}) => uiResolver({ call: { functionKey: name, payload }, context: {} }, { principal: { accountId: site.currentUser } });
+  site.currentUser = 'u-lead';
+  assert.equal((await call('page.releaseOrphanHold', { ecoKey: 'ENG-1' })).ok, false);
+  site.issues.delete('ENG-1');
+  assert.deepEqual((await call('page.getDashboard')).data.orphanHolds, [{ ecoKey: 'ENG-1', parts: ['BC-X200'] }]);
+  site.currentUser = 'u-other';
+  assert.equal((await call('page.releaseOrphanHold', { ecoKey: 'ENG-1' })).error.code, 'FORBIDDEN');
+  site.currentUser = 'u-lead';
+  assert.equal((await call('page.releaseOrphanHold', { ecoKey: 'ENG-1' })).data.released, true);
+  assert.ok((await listHolds()).every((h) => !h.active));
 });

@@ -18,7 +18,7 @@ import { publishReport } from '../services/reportService.js';
 import { seedSample, resetSample, getSampleStatus } from '../services/seeder.js';
 import { getCapabilities, diagnostics } from '../services/capabilities.js';
 import { redactAnalysisForViewer } from '../services/visibility.js';
-import { reconcileHolds, syncEcoStatus } from '../services/holds.js';
+import { reconcileHolds, syncEcoStatus, deactivateDeletedEco } from '../services/holds.js';
 import { isEco, loadIssue, getProfile, saveProfile, sanitizeProfile, PROFILE_PROPERTY } from '../services/ecoProfile.js';
 import {
   getConfig,
@@ -266,6 +266,30 @@ async function dashboardGates(entries, config, dl) {
   return out;
 }
 
+/** Active holds whose ECO can no longer be found, for administrators. Never throws. */
+async function findOrphanHolds(candidates, dl) {
+  if (!candidates.length) return [];
+  try {
+    if (!(await jira.isJiraAdmin())) return [];
+    const keys = unique(candidates.map((h) => h.ecoKey)).slice(0, 100);
+    const { missing } = await jira.bulkFetchIssues('app', keys, ['status'], { timeoutMs: dl.budget(3000) });
+    return missing.map((ecoKey) => ({ ecoKey, parts: unique(candidates.filter((h) => h.ecoKey === ecoKey).map((h) => h.part)) }));
+  } catch (err) {
+    logError('dashboard.orphans', err);
+    return [];
+  }
+}
+
+define('page.releaseOrphanHold', async (payload, context) => {
+  if (!(await jira.isJiraAdmin())) throw new AppError(ErrorCodes.FORBIDDEN, 'Only Jira administrators can lift a hold by hand.');
+  const ecoKey = normalizeIssueKey(payload.ecoKey);
+  if (!ecoKey) throw new AppError(ErrorCodes.VALIDATION, 'A valid ECO key is required.');
+  const { missing } = await jira.bulkFetchIssues('app', [ecoKey], ['status']);
+  if (!missing.includes(ecoKey)) throw new AppError(ErrorCodes.VALIDATION, `${ecoKey} still exists. Release it through its workflow instead.`);
+  const released = await deactivateDeletedEco(ecoKey, context.accountId, { why: 'Hold lifted by an administrator because the ECO can no longer be found' });
+  return { ecoKey, released };
+});
+
 define('page.getDashboard', async () => {
   const dl = deadline(DASHBOARD_BUDGET_MS);
   const [analyses, holds, config, siteUrl] = await Promise.all([listAnalyses(500), listHolds({ max: 2000 }), getConfig(), jira.getSiteUrl('user')]);
@@ -304,11 +328,16 @@ define('page.getDashboard', async () => {
   });
 
   const visibleHolds = (await reconcileHolds(holds.filter((h) => visible.has(h.ecoKey)), { timeoutMs: dl.budget(4000) })).filter((h) => h.inactiveReason !== 'removed');
+  // A deleted ECO whose delete event never arrived keeps its hold. Only an administrator may decide to lift it,
+  // because "not found" can also mean the app is not allowed to see the issue.
+  const orphanHolds = await findOrphanHolds(holds.filter((h) => h.active && !visible.has(h.ecoKey)), dl);
+
   const active = ecos.filter((e) => !e.released);
   const scored = active.filter((e) => typeof e.riskScore === 'number');
   return {
     ecos,
     holds: visibleHolds,
+    orphanHolds,
     stats: {
       activeEcos: active.length,
       blocked: active.filter((e) => e.gate === 'blocked').length,

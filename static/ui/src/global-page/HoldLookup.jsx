@@ -3,6 +3,7 @@ import Icon from '../shared/components/Icon.jsx';
 import { Banner, Button, Card, Chip, ErrorState, ExtLink, Field, Lozenge, Skeleton, TextInput, timeAgo } from '../shared/components/ui.jsx';
 import { RiskBadge } from '../shared/components/domain.jsx';
 import { bandColor } from '../shared/components/viz.jsx';
+import { errorMessage, invoke } from '../shared/api.js';
 import { HoldStateLozenge, PageHead, inactiveLine, isActiveHold } from './common.jsx';
 
 // Same normalisation as the backend's hold keys (hold:{PARTNORM}:{ecoKey}).
@@ -12,6 +13,21 @@ export default function HoldLookup({ dash, reload }) {
   const [text, setText] = useState('');
   const [query, setQuery] = useState(null);
   const all = dash.data?.holds || [];
+  const orphans = dash.data?.orphanHolds || [];
+  const [lifting, setLifting] = useState(null);
+  const [liftError, setLiftError] = useState(null);
+  const lift = async (ecoKey) => {
+    setLifting(ecoKey);
+    setLiftError(null);
+    try {
+      await invoke('page.releaseOrphanHold', { ecoKey });
+      await reload();
+    } catch (e) {
+      setLiftError(errorMessage(e));
+    } finally {
+      setLifting(null);
+    }
+  };
   // Only active holds put a part "on hold"; released / deleted / part-removed ones are history (§6a).
   const holds = useMemo(() => all.filter(isActiveHold), [all]);
   const parts = [...new Set(holds.map((h) => h.part))];
@@ -29,6 +45,22 @@ export default function HoldLookup({ dash, reload }) {
   return (
     <div className="rg-stack-24">
       <PageHead title="Part hold lookup" description="Before you purchase, kit or build: check whether a part is controlled by an open engineering change." actions={<Button variant="subtle" iconOnly icon="refresh" label="Refresh holds" loading={dash.loading} onClick={reload} />} />
+
+      {orphans.map((o) => (
+        <Banner
+          key={o.ecoKey}
+          tone="warning"
+          title={`${o.ecoKey} can no longer be found, but still holds ${o.parts.join(', ')}`}
+          actions={
+            <Button loading={lifting === o.ecoKey} onClick={() => lift(o.ecoKey)}>
+              Lift hold
+            </Button>
+          }
+        >
+          Lift the hold only if the work item was deleted. It also reads as missing when RippleGuard is not allowed to see it.
+        </Banner>
+      ))}
+      {liftError ? <Banner tone="danger" title="The hold was not lifted">{liftError}</Banner> : null}
 
       <Card>
         <form onSubmit={check} className="rg-row" style={{ gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' }} role="search">

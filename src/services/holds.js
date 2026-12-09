@@ -62,7 +62,7 @@ export async function syncEcoStatus(ecoKey, { statusName = null, statusCategory,
 }
 
 /** The ECO was deleted: release its holds for good. */
-export async function deactivateDeletedEco(ecoKey, actorAccountId = null) {
+export async function deactivateDeletedEco(ecoKey, actorAccountId = null, { why = 'ECO deleted' } = {}) {
   const tracked = await trackedParts(ecoKey);
   if (!tracked) return false;
   const { index, parts } = tracked;
@@ -72,7 +72,7 @@ export async function deactivateDeletedEco(ecoKey, actorAccountId = null) {
   await appendLedgerSafe(ecoKey, {
     type: 'ECO_RELEASED',
     actorAccountId,
-    summary: `ECO deleted: part hold(s) on ${parts.join(', ') || 'no parts'} released`,
+    summary: `${why}: part hold(s) on ${parts.join(', ') || 'no parts'} released`,
     data: { reason: 'deleted', parts }
   });
   return true;
