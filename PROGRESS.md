@@ -67,12 +67,13 @@
 
 ## Log
 
-### 2026-12-09, Step 11: real-world gaps (**not yet deployed**)
+### 2026-12-09, Step 11: real-world gaps (deployed to production as v2.3.0)
 - Where-used tracing: Confluence BOM tables + admin CSV import (`src/domain/bom.js`, `src/services/bomService.js`, KVS `bom:*`).
 - Always-required departments per change type; requirements only ratchet up within a revision.
 - Administrators can lift the hold of an ECO that no longer exists.
 - `DIN933-M8x20` style fasteners are recognised; report snippets end on a word.
 - Still needs a live check: the new Settings cards, the "Used in" card and CSV import.
+- Live logs show the Teamwork Graph work-item query failing (`Field 'jiraWorkItem' ... is undefined`), so graph-based depth-2 discovery does not work; the workload query does.
 
 
 ### 2026-12-09, Step 10: pre-submission audit (fixed and deployed to production as v2.2.0)
