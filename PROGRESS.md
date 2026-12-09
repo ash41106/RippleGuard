@@ -16,14 +16,16 @@
 | Research: Forge APIs, competitors, domain | ✅ Done | `docs/research/` |
 | `manifest.yml` | ✅ Validated with Atlassian's `@forge/manifest` validator; all 25 scopes checked against the scope registry | `manifest.yml` |
 | Architecture & contracts | ✅ Done | `docs/ARCHITECTURE.md` |
-| Domain engine | ✅ Done; 89 unit + integration tests passing | `src/domain`, `test/` |
+| Domain engine | ✅ Done; 92 unit + integration tests passing | `src/domain`, `test/` |
 | Integration layer | ✅ Done; `npm run smoke` passes against a mocked Forge runtime | `src/services`, `src/handlers` |
 | Custom UI: issue panel + global page | ✅ Done; builds cleanly, light/dark, narrow widths | `static/ui` |
 | Backend correctness review | ✅ Done, 6 runtime bugs fixed (see log) | — |
 | README, screenshots, GIFs, diagrams | ✅ Done | `README.md`, `docs/assets/` |
 | Demo video script | ✅ Done | `docs/DEMO_SCRIPT.md` |
 | App registered (`forge register`), `app.rovo` block added, `forge lint` clean | ✅ Done 2026-12-09 | `manifest.yml` |
-| **Deploy to a real site + live end-to-end test** | ⏳ **NEXT** (`npm run deploy`, then `forge install`) | see Handover |
+| Deploy to a real site + live end-to-end test | ✅ Done 2026-12-09; production v2.0.0 installed on Jira + Confluence | see Log, step 9 |
+| Rovo chat, MCP tool call, label autopilot on the live site | ⚠️ Not verified | see Open items |
+| Installation link (developer console → Distribution) | ⏳ Pending | — |
 | Record the demo video, YouTube upload, Devpost form | ⏳ Pending | — |
 | Marketplace listing submission (bonus) | ⏳ Pending | — |
 
@@ -64,6 +66,19 @@
 | `redlines:{KEY}` | redline bookkeeping |
 
 ## Log
+
+### 2026-12-09, Step 9: live deployment and end-to-end test
+- Deployed to development, then production (v2.0.0), and installed on Jira and Confluence.
+- **Verified in production** on a clone of the sample ECO: analysis (risk 100, Class I, 4 documents, 1 ticket, 1 conflicting ECO), approval sub-tasks, gate blocked, designated approver signs, gate passes, Done, 3 redlines, audit report with all clause rows MET, 15-event ledger verified including `ECO_RELEASED`.
+- Fixed from live testing:
+  - Reasoning models could return empty text, so the summary fell back to the template. Default is now `claude-haiku-4-5-20251001`, with a retry on it.
+  - RippleGuard's own audit reports were counted as affected documents.
+  - Compliance rows stayed PENDING in the report; evidence is now recomputed from the ledger.
+  - Narrative guards: no invented conflicting ECOs, no contradicting the effectivity advice, no zero-quantity disposition.
+  - Release was missing from the ledger because the issue event did not arrive; the panel now records it on load.
+- **Live lessons:**
+  - Development and production are separate installs with separate storage, and the workflow rule picker lists both under the same name. Check which one you attached.
+  - With no designated approver, one person cannot sign several departments. Set approvers in Settings.
 
 ### 2026-12-05, Step 1: foundation
 - Researched the current Forge platform, verified against the CLI's bundled JSON schema and the SDK typings rather than blog posts.
@@ -161,43 +176,30 @@ Still open: re-score with a fresh strict tester, UI mock scenarios for the new s
 
 ## Handover: how to continue
 
-1. **Toolchain.** Forge CLI 16 needs **Node ≥ 22.23.4**; this machine has 22.17. Upgrade Node, then run `npm i -g @forge/cli@latest`.
-2. **Log in.** Run `forge login` with an API token from https://id.atlassian.com/manage-profile/security/api-tokens.
-3. **Register.** Run `forge register`. It replaces the placeholder `app.id` in `manifest.yml`.
-4. **Build and deploy:**
+1. **Toolchain.** Forge CLI 16 needs **Node ≥ 22.23.4**. Run `forge login` with an API token.
+2. **Check and deploy:**
    ```bash
    npm install && npm run ui:install && npm run build
    npm test && npm run smoke
-   forge deploy -e development
-   forge install -e development --site <site>.atlassian.net --product jira
-   forge install -e development --site <site>.atlassian.net --product confluence
+   npm run deploy:prod
    ```
-   Teamwork Graph scopes need an **org admin** to approve the install.
-5. **Live test checklist** (also the demo flow; see `docs/DEMO_SCRIPT.md`):
-   - [ ] Global page → Diagnostics: all green, or understood.
-   - [ ] Sample Data → seed into a company-managed project and a space.
-   - [ ] ECO panel → Run analysis. Check the docs/tickets found. CQL indexing lag can take a minute after seeding; re-run if needed.
-   - [ ] Add the validator to the workflow's *Done* transition (new workflow editor). The transition must be **blocked**.
-   - [ ] Create approvals → sub-tasks appear (or linked tasks if there is no sub-task type).
-   - [ ] Post SOP redlines → footer comment on SOP-ASM-014.
-   - [ ] Complete the approvals → the transition **passes**.
-   - [ ] Publish audit report → Confluence page, with a remote link on the ECO.
-   - [ ] Add the label `rippleguard` to a new ECO → autopilot comment appears (check `forge logs`).
-   - [ ] Rovo chat: "@RippleGuard what breaks if we replace BC-X200?"
-   - [ ] Rovo Studio agent → Tools → Connected apps → RippleGuard → call `check-change-impact`.
-   - [ ] What-If Simulator → Convert to ECO.
-6. **Debugging:** run `forge logs -e development --since 15m`. Every service logs structured JSON (`{"at":"analysis.done",...}`).
-7. **Local UI development:** run `cd static/ui && npm run dev` (panel) or `npm run dev:page` (global page). This uses mock data.
+3. **Submission checklist** (deadline Dec 22, 2026, 12:00 PT):
+   - [ ] Developer console → Distribution → start sharing, copy the installation link.
+   - [ ] Capture live screenshots (`docs/SCREENSHOTS.md`) and enable them in the README.
+   - [ ] Record the demo (about 3 minutes, `docs/DEMO_SCRIPT.md`), upload to YouTube.
+   - [ ] Marketplace listing: vendor account, privacy and support URLs.
+   - [ ] Devpost form.
+4. **Debugging:** `forge logs -e production -n 60`. Every service logs structured JSON (`{"at":"analysis.done",...}`).
+5. **Local UI development:** `cd static/ui && npm run dev` (panel) or `npm run dev:page` (global page), with mock data.
 
-## Open risks: verify on a live site
-- [ ] **TWG curated field names** (`jiraWorkItem`, `confluencePageLinkedConfluencePages`, `atlassianUserAssignedJiraWorkItems`). Check that they return data (Diagnostics + `forge logs`). Adjust the queries in `src/services/teamworkGraph.js` with TWG Labs (https://teamwork-graph.atlassian.com/query-builder).
-- [ ] **Validator args:** whether `args.user.accountId` is present (only used for the ledger actor).
-- [ ] **Rovo/MCP context:** where the invoking user's account id lives, and `asUser` behaviour for external MCP clients.
-- [ ] **Bulk `permissions/check` for another user as the app.** The per-issue fallback exists; confirm which one works.
-- [ ] **Timing:** `panel.runAnalysis` (21 s budget), `page.seedSample` and `page.resetSample` against the 25 s limit. If seeding is slow, move it to the queue consumer.
+## Open items
+- [ ] **Issue events in production:** after a status change, look for `trigger.event` in `forge logs`. Until it appears, treat the label autopilot as unverified.
+- [ ] **Rovo chat** could not be opened on the test site; the agent, skill and actions are untested live.
+- [ ] **MCP:** call `check-change-impact` from an external client.
+- [ ] **What-If Simulator and Part Hold Lookup:** click through on the live site before recording.
+- [ ] **Leftover development install** on Jira shows a second "Dev" RippleGuard in menus (uninstall failed with `fetch failed`).
+- [ ] **Cosmetic:** report snippets can cut mid-word.
 - [ ] **Dashboard scale:** `page.getDashboard` loads up to 500 analyses. Paginate if this becomes slow.
-- [ ] **Forge LLM:** usage is billed to the developer, and `claude-haiku-5-5` availability needs confirming. The narrative falls back to a template automatically.
-- [ ] **Agent assignment:** check whether a Forge `rovo:agent` gets the Jira "Work item" surface toggle.
 
 ## Ideas backlog (ranked)
 1. **Marketplace submission**, for the bonus prize.

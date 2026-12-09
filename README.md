@@ -12,14 +12,14 @@
   <img alt="Teamwork Graph" src="https://img.shields.io/badge/Teamwork-Graph-E2B203?style=for-the-badge"/>
 </p>
 <p>
-  <img alt="Tests" src="https://img.shields.io/badge/tests-89%20passing-22A06B?style=flat-square"/>
+  <img alt="Tests" src="https://img.shields.io/badge/tests-92%20passing-22A06B?style=flat-square"/>
   <img alt="Node" src="https://img.shields.io/badge/node-22%2B-339933?style=flat-square&logo=node.js&logoColor=white"/>
   <img alt="React" src="https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=black"/>
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square"/>
   <img alt="Codegeist 2026" src="https://img.shields.io/badge/Codegeist-2026-FF5630?style=flat-square"/>
 </p>
 
-<b><a href="#-the-problem">Problem</a> · <a href="#-what-rippleguard-does">Features</a> · <a href="#-see-it">Screens</a> · <a href="#-architecture">Architecture</a> · <a href="#-quick-start">Quick start</a> · <a href="#-try-it-in-60-seconds">Try it</a> · <a href="#-rovo-agent--mcp">Rovo &amp; MCP</a></b>
+<b><a href="#-the-problem">Problem</a> · <a href="#-what-rippleguard-does">Features</a> · <a href="#-see-it">Screens</a> · <a href="#-live-status">Live status</a> · <a href="#-architecture">Architecture</a> · <a href="#-quick-start">Quick start</a> · <a href="#-try-it-in-60-seconds">Try it</a> · <a href="#-rovo-agent--mcp">Rovo &amp; MCP</a></b>
 
 <br/><br/>
 
@@ -112,6 +112,38 @@ Click any node to open the Confluence page or Jira issue.
 
 <sub>The screenshots come from the UI's built-in preview mode, which renders the same sample scenario the 1-click seeder creates on a real site.</sub>
 
+## ✅ Live status
+
+RippleGuard **v2.0.0 is deployed to Forge production** and installed on a live Jira + Confluence Cloud site (9 December 2026), using the sample EV battery-pack scenario.
+
+| Step | Seen on the live site |
+|---|---|
+| Impact analysis | Risk 100, Class I, 4 affected documents, 1 supplier ticket, 1 conflicting ECO, AI summary |
+| Approvals | One sub-task per department; sign-offs by a second, designated approver |
+| Production gate | Move to *Done* blocked while approvals were open, then allowed once all were signed |
+| SOP redlines | 3 redlines posted to Confluence |
+| Audit report | Published to Confluence, all four clause rows **MET** |
+| Ledger | 15 hash-chained events, chain verified, including the ECO release |
+
+Not yet verified live: the Rovo chat agent, MCP tool calls and the `rippleguard` label autopilot (see [Known limitations](#-known-limitations)).
+
+<!-- Live screenshots: capture them as listed in docs/SCREENSHOTS.md, then remove this comment's opening and closing lines.
+<table>
+<tr>
+<td width="50%"><img src="docs/assets/screens/live/panel-summary.png" alt="Impact analysis on a live ECO"/><p align="center"><b>Live analysis</b> with AI summary</p></td>
+<td width="50%"><img src="docs/assets/screens/live/gate-blocked.png" alt="Production gate blocking a transition"/><p align="center"><b>Production gate</b> refusing release</p></td>
+</tr>
+<tr>
+<td><img src="docs/assets/screens/live/approvals-signed.png" alt="Signed approvals"/><p align="center"><b>Signed approvals</b></p></td>
+<td><img src="docs/assets/screens/live/sop-redline.png" alt="SOP redline in Confluence"/><p align="center"><b>SOP redline</b> in Confluence</p></td>
+</tr>
+<tr>
+<td><img src="docs/assets/screens/live/audit-report.png" alt="Audit report in Confluence"/><p align="center"><b>Audit report</b></p></td>
+<td><img src="docs/assets/screens/live/ledger.png" alt="Verified ledger"/><p align="center"><b>Verified ledger</b></p></td>
+</tr>
+</table>
+-->
+
 ## 🔄 How an ECO flows
 
 ```mermaid
@@ -153,7 +185,7 @@ sequenceDiagram
 | `rovo:mcp` | `rippleguard-mcp` | 4 read-only tools for ERP, Rovo Studio and MCP clients |
 | `action` ×8 | `check-change-impact`, … | Shared by the agent, the skill and MCP |
 | `trigger` + `consumer` | `rippleguard-issue-trigger` | Autopilot when the `rippleguard` label is added (900 s async pipeline) |
-| `llm` | `rippleguard-llm` | Forge LLM (Claude) narrative summaries, with a deterministic fallback |
+| `llm` | `rippleguard-llm` | Forge LLM (Claude Haiku 4.5 by default) narrative summaries, with a deterministic fallback |
 
 ### Design principles
 - **Zero egress.** There are no `permissions.external`, no remotes and no third-party APIs. AI runs on **Forge LLM** only, and every AI step has a deterministic fallback.
@@ -224,7 +256,7 @@ forge install -e production --site <your-site>.atlassian.net --product jira
 ## 🧪 Quality
 
 ```bash
-npm test          # 89 tests: domain engine + integration tests on an in-memory Jira/Confluence/KVS (node:test)
+npm test          # 92 tests: domain engine + integration tests on an in-memory Jira/Confluence/KVS (node:test)
 npm run smoke     # end-to-end smoke of every service against a mocked Forge runtime
 npm run build     # both Custom UI bundles
 ```
@@ -232,7 +264,8 @@ npm run build     # both Custom UI bundles
 The manifest is validated with Atlassian's own `@forge/manifest` validator. Every scope has been checked against the Forge scope registry.
 
 ## ⚠️ Known limitations
-- **Not yet verified on a live site.** Everything is tested against an in-memory Jira/Confluence/KVS fake; Forge-specific behaviours (changelog authorship, KVS query consistency, validator timeouts) need confirming after `forge deploy`. See *Open risks* in PROGRESS.md.
+- **Rovo chat and MCP are not verified live.** The agent, skill and MCP server are declared in the manifest and pass `forge lint`, but the test site's UI offered no way to open Rovo chat.
+- **Autopilot is not verified live.** Jira issue events did not appear to reach the production install. Release and reopen are therefore also recorded when the issue panel is opened, and part-hold lookups reconcile on read; the label autopilot depends on the event trigger.
 - **Part-number extraction is heuristic.** It understands formats like `BC-X200`, `1N4148`, `74HC595`, `123-456-789`, and plain numbers after "P/N", "part number", "replaced by" or "supersedes". Dates, package names (TO-220, SOT-23) and reference designators (R12, C14) are deliberately ignored; material grades and bare numbers with no context are not parsed. Always review the extracted parts in the **Profile** tab; edits are saved and bind the approvals to that revision.
 - **Only tracked ECOs are gated.** An issue becomes an ECO by label, issue type or summary prefix; until RippleGuard has analysed it or created approvals, a transition on an issue that no longer matches those rules is not gated (failing open avoids freezing unrelated workflows). Attach the validator only to your ECO issue type's workflow.
 - **Sign-offs bind to the structured change** (parts, form/fit/function, safety, regulatory, effectivity, change type), not to every word. Editing prose without changing those facts does not reset approvals; re-run the analysis and review the Profile tab after any substantive rewrite.
