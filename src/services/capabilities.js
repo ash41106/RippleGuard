@@ -63,6 +63,11 @@ export async function diagnostics() {
       return true;
     })
   ]);
+  // A reachable echo does not prove the curated queries work, so run one real read as the current user.
+  let graphRead = { status: 'skipped', detail: 'not run' };
+  if (graph.status === 'ok' && jr.ok) {
+    graphRead = await twg.selfTest(jr.value.me?.accountId).catch((err) => ({ status: 'error', detail: err.message }));
+  }
   const out = {
     jira: jr.ok ? { status: 'ok', detail: `Connected as ${jr.value.me?.displayName || 'current user'} on ${jr.value.site || 'this site'}` } : { status: 'error', detail: jr.error.message },
     confluence: cf.ok
@@ -75,7 +80,12 @@ export async function diagnostics() {
         ? { status: 'ok', detail: `${sd.value.length} service desk(s) visible` }
         : { status: 'warn', detail: 'JSM reachable but no service desks are visible to you' }
       : { status: 'warn', detail: 'Jira Service Management is not installed or not accessible; supplier requests use Jira work items.' },
-    teamworkGraph: graph.status === 'ok' ? { status: 'ok', detail: graph.detail } : { status: 'warn', detail: `Teamwork Graph unavailable (enrichment skipped): ${graph.detail}` },
+    teamworkGraph:
+      graph.status !== 'ok'
+        ? { status: 'warn', detail: `Teamwork Graph unavailable (enrichment skipped): ${graph.detail}` }
+        : graphRead.status === 'ok'
+          ? { status: 'ok', detail: `Teamwork Graph reachable; ${graphRead.detail}` }
+          : { status: 'warn', detail: `Teamwork Graph reachable, but the curated read failed: ${graphRead.detail}` },
     llm: ai,
     storage: st.ok ? { status: 'ok', detail: 'Forge KVS read/write OK' } : { status: 'error', detail: st.error.message }
   };

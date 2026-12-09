@@ -112,7 +112,8 @@ export async function gatherImpacts(ctx) {
           cloudId,
           issueId: ecoIssueId,
           pageIds: documents.filter((d) => d.depth === 1).slice(0, 5).map((d) => d.id),
-          accountIds: approverIds,
+          // always include the initiating user so at least one real graph read happens even before approvers are configured
+          accountIds: unique([...approverIds, accountId].filter(Boolean)),
           mode,
           timeoutMs: dl.budget(6000)
         })

@@ -62,17 +62,19 @@ export function countEdges(value, depth = 0) {
 
 /** Run the first query variant that returns data without errors. */
 async function tryVariants(operationName, variants, timeoutMs) {
-  let lastError = null;
-  for (const q of variants) {
+  const failures = [];
+  for (const [i, q] of variants.entries()) {
     try {
       const { data, errors } = await graphql(q, {}, operationName, timeoutMs);
       if (data && Object.values(data).some((v) => v !== null && v !== undefined)) return { data, errors };
-      lastError = errorText(errors) || 'no data';
+      failures.push(errorText(errors) || 'no data returned (a missing scope, unknown ARI or no permission returns an empty result)');
     } catch (err) {
-      lastError = err.message;
+      failures.push(err.message);
     }
+    // Surface the real cause in `forge logs`; without this a bad field name looks like "empty".
+    log('twg.variant_failed', { operationName, variant: i + 1, error: failures[failures.length - 1] });
   }
-  return { data: null, error: lastError };
+  return { data: null, error: [...new Set(failures)].join(' | ').slice(0, 400) };
 }
 
 /** Connectivity probe: query { echo(myString:"ok") } */
@@ -126,12 +128,26 @@ export async function workItem(cloudId, issueId, timeoutMs = 5000) {
     'rippleguard_work_item',
     [
       `query rippleguard_work_item { jiraWorkItem(id: ${ari}) { id key summary webUrl } }`,
-      `query rippleguard_work_item { jiraWorkItem(id: ${ari}) { __typename } }`
+      `query rippleguard_work_item { jiraWorkItem(id: ${ari}) { __typename id } }`
     ],
     timeoutMs
   );
   if (!res.data) return { status: 'error', items: [], detail: res.error };
-  return { status: 'ok', items: collectNodes(res.data), detail: 'work item indexed' };
+  const items = collectNodes(res.data);
+  // A node with only an id still proves the graph has indexed the work item.
+  if (!items.length && res.data.jiraWorkItem?.id) items.push({ id: res.data.jiraWorkItem.id, key: null, title: null, url: null, type: 'JiraWorkItem' });
+  return { status: 'ok', items, detail: 'work item indexed' };
+}
+
+/**
+ * One real curated read, used by Diagnostics so a broken query shows its actual error instead of
+ * looking like an empty result. Reads the work items assigned to the current user.
+ */
+export async function selfTest(accountId, timeoutMs = 6000) {
+  if (!accountId || !ACCOUNT_RE.test(String(accountId))) return { status: 'skipped', detail: 'current user unknown' };
+  const res = await assignedWorkload(accountId, timeoutMs);
+  if (res.status !== 'ok') return { status: 'error', detail: res.detail };
+  return { status: 'ok', detail: `curated read OK: ${res.count} work item(s) assigned to you` };
 }
 
 export function pageIdFromAri(ari) {
@@ -186,12 +202,16 @@ export async function enrich({ cloudId, issueId, pageIds = [], accountIds = [], 
     ...(wi.items || []).map((n) => ({ kind: 'work-item', ...n, source: 'teamwork-graph' }))
   ];
   const linkedErrors = linked.filter((r) => !r.ok || r.value.res.status === 'error').length;
+  const firstError = [wi.status === 'error' ? wi.detail : null, ...loads.map((r) => (!r.ok ? r.error?.message : r.value.res.status === 'error' ? r.value.res.detail : null))]
+    .find(Boolean);
   const detail = [
     `work item: ${wi.status}`,
     `${documents.length} depth-2 page(s) from ${pages.length} source page(s)${linkedErrors ? ` (${linkedErrors} query error(s))` : ''}`,
-    `workload for ${Object.keys(workload).length}/${users.length} user(s)`
-  ].join('; ');
+    `workload for ${Object.keys(workload).length}/${users.length} user(s)`,
+    firstError ? `first error: ${String(firstError).slice(0, 160)}` : null
+  ].filter(Boolean).join('; ');
   const status = documents.length || Object.keys(workload).length || (wi.items || []).length ? 'ok' : 'empty';
+  log('twg.enrich', { status, detail });
   return { status, items, detail, documents, workload };
 }
 
