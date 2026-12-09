@@ -99,6 +99,11 @@ function chain() {
   return [e1, e2, e3];
 }
 
+test('storageToText decodes engineering entities and keeps escaped literals', () => {
+  assert.equal(storageToText('<p>2.10 &plusmn; 0.05 mm, &ge; 50 N, 12.0 &times; 8.0 &micro;m</p>'), '2.10 ± 0.05 mm, ≥ 50 N, 12.0 × 8.0 µm');
+  assert.equal(storageToText('<p>&amp;plusmn; and &unknown;</p>'), '&plusmn; and &unknown;');
+});
+
 test('canonicalJSON sorts keys recursively and is stable', () => {
   assert.equal(canonicalJSON({ b: 1, a: { d: [3, { z: 1, y: 2 }], c: undefined } }), '{"a":{"d":[3,{"y":2,"z":1}]},"b":1}');
   assert.equal(canonicalJSON({ a: NaN, b: [undefined], c: new Date('2026-01-01T00:00:00Z') }), '{"a":null,"b":[null],"c":"2026-01-01T00:00:00.000Z"}');

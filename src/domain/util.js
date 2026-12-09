@@ -60,6 +60,15 @@ export function escapeXml(value) {
     .replace(/'/g, '&#39;');
 }
 
+/** Named entities common in engineering documents (tolerances, limits, units). amp is handled last. */
+const NAMED_ENTITIES = {
+  plusmn: '±', times: '×', divide: '÷', ge: '≥', le: '≤', ne: '≠', asymp: '≈', minus: '−',
+  micro: 'µ', Omega: 'Ω', omega: 'ω', frac12: '½', frac14: '¼', frac34: '¾', sup2: '²', sup3: '³',
+  larr: '←', harr: '↔', uarr: '↑', darr: '↓', hellip: '…', middot: '·', bull: '•',
+  lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', laquo: '«', raquo: '»',
+  copy: '©', reg: '®', trade: '™', ensp: ' ', emsp: ' ', thinsp: ' '
+};
+
 /** Decode the handful of entities that appear in Confluence storage format. */
 export function decodeEntities(s) {
   return str(s)
@@ -72,6 +81,7 @@ export function decodeEntities(s) {
     .replace(/&mdash;/g, '—')
     .replace(/&rarr;/g, '→')
     .replace(/&deg;/g, '°')
+    .replace(/&([a-z][a-z0-9]{1,7});/gi, (m, name) => NAMED_ENTITIES[name] ?? NAMED_ENTITIES[name.toLowerCase()] ?? m)
     .replace(/&#(\d{1,7});/g, (m, d) => safeFromCodePoint(Number(d), m))
     .replace(/&#x([0-9a-f]{1,6});/gi, (m, h) => safeFromCodePoint(parseInt(h, 16), m))
     .replace(/&amp;/g, '&');
