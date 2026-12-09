@@ -25,6 +25,7 @@ import * as jira from './jira.js';
 import * as confluence from './confluence.js';
 import { enrichSafe } from './teamworkGraph.js';
 import { generateNarrative, extractIntentWithLlm } from './llm.js';
+import { traceAssemblies, reachableAssemblies, bomEdgesOfPage } from './bomService.js';
 import { isEco, loadIssue, getProfile, sanitizeProfile, issueDescriptionText } from './ecoProfile.js';
 import { evaluateGate, holdParts as holdPartsOf } from './approvalsService.js';
 import { getConfig, getAnalysis, saveAnalysis, upsertHold, updateHoldsForEco, appendLedgerSafe, getLedger, getEcoIndex, updateEcoIndex, kvSet } from './storage.js';
@@ -92,7 +93,32 @@ export async function gatherImpacts(ctx) {
   }
 
   /* ---- stage 2: document details ---- */
-  let documents = await buildDocuments(as, { hits, linkedDocs, parts: searchParts, capabilities, dl, warnings });
+  const bomEdges = [];
+  let documents = await buildDocuments(as, { hits, linkedDocs, parts: searchParts, capabilities, dl, warnings, bomEdges });
+
+  /* ---- where used: higher assemblies that contain the parts ---- */
+  const traced = await traceAssemblies(as, { parts: searchParts, seedEdges: bomEdges, readPageIds: documents.map((d) => d.id), dl, searchConfluence: capabilities.confluence, warnings });
+  for (const p of traced.pages) {
+    if (documents.some((d) => d.id === p.id)) continue;
+    documents.push({
+      id: p.id,
+      title: p.title,
+      url: p.url,
+      spaceKey: null,
+      spaceName: null,
+      spaceId: p.spaceId,
+      docKind: 'bom',
+      matches: p.matches,
+      safetySignals: [],
+      ownerAccountId: p.ownerId || p.authorId || null,
+      ownerName: null,
+      lastModified: p.lastModified,
+      version: p.version,
+      source: 'bom',
+      depth: 2
+    });
+  }
+  let assemblies = traced.assemblies;
 
   /* ---- tickets & conflicts ---- */
   let { tickets, conflicts } = classifyTickets(rawTickets, { config, ecoKey, parts: searchParts, siteUrl });
@@ -101,6 +127,8 @@ export async function gatherImpacts(ctx) {
   /* ---- permission filter in app mode ---- */
   if (mode === 'app') {
     ({ documents, tickets, conflicts } = await filterForUser(accountId, { documents, tickets, conflicts }, warnings));
+    const allowed = new Set(documents.map((d) => String(d.id)));
+    assemblies = reachableAssemblies(assemblies, searchParts, (id) => allowed.has(id));
   }
 
   /* ---- stage 3: Teamwork Graph + people ---- */
@@ -175,7 +203,7 @@ export async function gatherImpacts(ctx) {
   for (const d of documents) if (d.ownerAccountId && !d.ownerName) d.ownerName = names[d.ownerAccountId]?.displayName || null;
   const people = buildPeople({ documents, tickets, config, workload });
 
-  return { impacts: { documents, tickets, conflicts, people }, sources, capabilities, warnings };
+  return { impacts: { documents, tickets, conflicts, people, assemblies }, sources, capabilities, warnings };
 }
 
 async function searchDocuments(as, parts, dl) {
@@ -241,7 +269,7 @@ function safeSafety(text) {
   }
 }
 
-async function buildDocuments(as, { hits, linkedDocs, parts, capabilities, dl, warnings }) {
+async function buildDocuments(as, { hits, linkedDocs, parts, capabilities, dl, warnings, bomEdges }) {
   const docs = hits.map((h) => ({
     id: h.id,
     title: h.title,
@@ -315,6 +343,7 @@ async function buildDocuments(as, { hits, linkedDocs, parts, capabilities, dl, w
       d.safetySignals = safeSafety(`${p.title}\n${text}`);
       d.docKind = safeDocKind(d.title, []) === 'other' ? d.docKind : safeDocKind(d.title, []);
       d._bodyFetched = true;
+      if (d.docKind === 'bom') d._bomEdges = bomEdgesOfPage({ id: d.id, title: d.title, url: d.url, storage: p.storage });
     });
     if (failures) warnings.push(`${failures} document(s) could not be read in full; excerpts were used.`);
   }
@@ -329,6 +358,8 @@ async function buildDocuments(as, { hits, linkedDocs, parts, capabilities, dl, w
       if (!d.matches.length) d.matches = (d._searchParts || []).map((part) => ({ part, snippet: truncate(ex, 200) }));
       d.safetySignals = safeSafety(`${d.title}\n${ex}`);
     }
+    if (d._bomEdges) bomEdges.push(...d._bomEdges);
+    delete d._bomEdges;
     delete d._excerpt;
     delete d._searchParts;
     delete d._bodyFetched;
@@ -681,6 +712,7 @@ async function persistHolds({ analysis, issue, prior, ecoIndex, history, gate })
         proposedPart: parts.proposed,
         pendingApprovals: pending,
         revisionId: revision.id,
+        assemblies: (analysis.impacts.assemblies || []).map((a) => ({ part: a.part, source: a.source })),
         active,
         inactiveReason: active ? null : 'released'
       });

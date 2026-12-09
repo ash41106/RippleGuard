@@ -81,6 +81,10 @@ export function scoreRisk(profile, classification, impacts) {
     else add('immediate', 'Immediate effectivity', 4, 'No phase-in window; stock and WIP must be dispositioned at once.');
   }
 
+  if (im.assemblies.length) {
+    add('where-used', 'Used in higher assemblies', Math.min(10, 4 + im.assemblies.length * 2), `The part is built into ${joinList(im.assemblies.slice(0, 5).map((a) => a.part))}${im.assemblies.length > 5 ? ` and ${im.assemblies.length - 5} more` : ''}.`);
+  }
+
   const depth2 = im.documents.filter((d) => d.depth === 2);
   if (depth2.length) add('ripple-depth-2', 'Second-order ripple', Math.min(6, depth2.length * 2), `${plural(depth2.length, 'linked document')} reached through references (depth 2).`);
 

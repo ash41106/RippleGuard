@@ -96,6 +96,11 @@ function patternSource(pattern) {
   return DEFAULT_CONFIG.partNumberPattern;
 }
 
+/** Standard fasteners ordered as parts: DIN933-M8X20, ISO4017-M8x20. A bare "M8x20" stays a dimension. */
+const FASTENER = '\\b(?:DIN|ISO)\\d{2,5}-M\\d{1,2}[xX]\\d{1,3}\\b';
+const FASTENER_TOKEN = new RegExp(`^${FASTENER}$`, 'i');
+const withFasteners = (source) => (source === DEFAULT_CONFIG.partNumberPattern ? `(?:${FASTENER}|${source})` : source);
+
 function tokenPrefix(token) {
   const m = /^[A-Z]+/.exec(token);
   return m ? m[0] : '';
@@ -121,6 +126,7 @@ function buildExcludedSet(excludeKeys) {
 function isExcludedToken(token, excluded) {
   if (!token) return true;
   if (excluded.keys.has(token)) return true;
+  if (FASTENER_TOKEN.test(token)) return false;
   const prefix = tokenPrefix(token);
   if (prefix === 'SN' && /^SN\d{2}[A-Z]/.test(token)) return false; // TI parts (SN74LVC1G08), not serial numbers
   if (/^H\d{3,4}$/.test(token)) return true; // heat-treat condition (H1025)
@@ -153,7 +159,7 @@ function stripNonPartText(text) {
 export function extractParts(text, pattern, excludeKeys = []) {
   const t = stripNonPartText(str(text));
   if (!t) return [];
-  const re = new RegExp(patternSource(pattern), 'g');
+  const re = new RegExp(withFasteners(patternSource(pattern)), 'g');
   const excluded = buildExcludedSet(excludeKeys);
   const out = [];
   const seen = new Set();
@@ -229,7 +235,7 @@ export function parseChangeIntent(text, pattern, excludeKeys = []) {
   const t = stripNonPartText(str(text));
   const none = { currentPart: null, proposedPart: null, verb: null };
   if (!t.trim()) return none;
-  const P = patternSource(pattern);
+  const P = withFasteners(patternSource(pattern));
   const excluded = buildExcludedSet(excludeKeys);
   const ok = (tok) => !!tok && !isExcludedToken(tok.toUpperCase(), excluded);
 

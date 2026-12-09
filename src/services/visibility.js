@@ -7,6 +7,7 @@ import { buildGraph, templateNarrative } from '../domain/index.js';
 import * as jira from './jira.js';
 import * as confluence from './confluence.js';
 import { logError } from './http.js';
+import { reachableAssemblies } from './bomService.js';
 import { chunk, unique } from './util.js';
 
 const HIDDEN = 'a restricted item';
@@ -69,15 +70,20 @@ export async function redactAnalysisForViewer(analysis, { as = 'user' } = {}) {
   const docs = impacts.documents || [];
   const tickets = impacts.tickets || [];
   const conflicts = impacts.conflicts || [];
+  const assemblies = impacts.assemblies || [];
+  const pageIds = unique([...docs.map((d) => d.id), ...assemblies.map((a) => a.pageId)].filter(Boolean).map(String));
   const [pages, issues] = await Promise.all([
-    docs.length ? visiblePageIds(as, docs.map((d) => d.id)) : new Set(),
+    pageIds.length ? visiblePageIds(as, pageIds) : new Set(),
     tickets.length + conflicts.length ? visibleIssueKeys(as, [...tickets, ...conflicts].map((x) => x.key)) : new Set()
   ]);
   const hiddenDocs = docs.filter((d) => !pages.has(String(d.id)));
   const hiddenTickets = tickets.filter((t) => !issues.has(t.key));
   const hiddenConflicts = conflicts.filter((c) => !issues.has(c.key));
+  const shownAssemblies = reachableAssemblies(assemblies, analysis.parts?.all, (id) => pages.has(id));
+  const stillNamed = new Set([...shownAssemblies.map((a) => a.part), ...(analysis.parts?.all || [])]);
+  const hiddenAssemblies = assemblies.map((a) => a.part).filter((p) => !stillNamed.has(p));
   const copy = structuredClone(analysis);
-  if (!hiddenDocs.length && !hiddenTickets.length && !hiddenConflicts.length) {
+  if (!hiddenDocs.length && !hiddenTickets.length && !hiddenConflicts.length && !hiddenAssemblies.length) {
     copy.restricted = null;
     return { analysis: copy, restricted: null };
   }
@@ -85,7 +91,8 @@ export async function redactAnalysisForViewer(analysis, { as = 'user' } = {}) {
   const secrets = unique([
     ...hiddenDocs.map((d) => d.title),
     ...hiddenTickets.flatMap((t) => [t.key, t.summary]),
-    ...hiddenConflicts.flatMap((c) => [c.key, c.summary])
+    ...hiddenConflicts.flatMap((c) => [c.key, c.summary]),
+    ...hiddenAssemblies
   ]).filter((s) => typeof s === 'string' && s.length >= 3);
   const patterns = secrets.sort((a, b) => b.length - a.length).map((s) => new RegExp(escapeRe(s), 'gi'));
 
@@ -94,6 +101,7 @@ export async function redactAnalysisForViewer(analysis, { as = 'user' } = {}) {
     documents: docs.filter((d) => pages.has(String(d.id))),
     tickets: tickets.filter((t) => issues.has(t.key)),
     conflicts: conflicts.filter((c) => issues.has(c.key)),
+    assemblies: shownAssemblies,
     people: visiblePeople(impacts.people, docs.filter((d) => pages.has(String(d.id))), tickets.filter((t) => issues.has(t.key)))
   };
   patterns.push(/(a restricted item)\s*\((?:qty|quantity)[^)]*\)/gi);

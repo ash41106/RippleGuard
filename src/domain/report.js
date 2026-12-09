@@ -33,6 +33,15 @@ function table(headers, rows) {
   return `<table><tbody>${head}${body}</tbody></table>`;
 }
 
+/** Truncate at a word boundary, so quoted evidence doesn't end mid-word. */
+function clip(text, max) {
+  const t = str(text);
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max - 1);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > max * 0.6 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
 function absUrl(url, siteUrl) {
   const u = str(url).trim();
   if (!u) return '';
@@ -164,11 +173,20 @@ export function buildAuditReport(input) {
             x(String(d.depth)),
             d.safetySignals.map((s) => status('Red', s)).join(' '),
             x(str(d.ownerName)),
-            x(truncate(d.matches.map((m) => str(m.snippet) || str(m.part)).filter(Boolean).slice(0, 1).join(' / '), 160)),
+            x(clip(d.matches.map((m) => str(m.snippet) || str(m.part)).filter(Boolean).slice(0, 1).join(' / '), 160)),
           ]),
         )
       : p('<em>No affected documents found.</em>'),
   );
+  if (im.assemblies.length) {
+    out.push('<h3>Where used (higher assemblies)</h3>');
+    out.push(
+      table(
+        ['Assembly', 'Contains', 'Level', 'Source'],
+        im.assemblies.map((u) => [`<code>${x(u.part)}</code>`, `<code>${x(u.childPart)}</code>`, x(String(u.level)), u.source === 'import' ? 'Imported BOM' : link(u.url, u.pageTitle || 'BOM page', siteUrl)]),
+      ),
+    );
+  }
   out.push('<h3>Tickets</h3>');
   out.push(
     im.tickets.length

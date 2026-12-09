@@ -99,6 +99,20 @@ export function RadarTab({ analysis }) {
       <div className="rg-radar-layout">
         <div className="rg-col" style={{ gap: 16, minWidth: 0 }}>
           <BlastRadiusGraph graph={analysis.graph} height={420} />
+          {impacts.assemblies?.length ? (
+            <Card title="Used in higher assemblies" icon="part" subtitle="Assemblies that contain the changed part, from bills of materials" flat>
+              <ul className="rg-list">
+                {impacts.assemblies.map((u) => (
+                  <li key={u.part}>
+                    <span className="rg-code">{u.part}</span>
+                    <span className="rg-small rg-muted">
+                      contains {u.childPart} · level {u.level} · {u.source === 'import' ? 'imported BOM' : <ExtLink href={u.url}>{u.pageTitle}</ExtLink>}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          ) : null}
           <div className="rg-grid-2">
             <Card title="Affected documents" icon="doc" subtitle={`${docs.length} controlled document${docs.length === 1 ? '' : 's'} mention the parts`} flat>
               {docs.length ? (

@@ -73,6 +73,7 @@ function compactAnalysis(a) {
     conflicts: (a.impacts?.conflicts || []).map((c) => ({ key: c.key, summary: truncate(c.summary, 120), status: c.status, sharedParts: c.sharedParts, url: c.url })),
     documents: (a.impacts?.documents || []).slice(0, 12).map(compactDoc),
     documentCount: (a.impacts?.documents || []).length,
+    usedIn: (a.impacts?.assemblies || []).slice(0, 12).map((u) => ({ assembly: u.part, contains: u.childPart, level: u.level })),
     tickets: (a.impacts?.tickets || []).slice(0, 10).map(compactTicket),
     ticketCount: (a.impacts?.tickets || []).length,
     departments: required.map((d) => ({ department: d.label, reason: truncate(d.reason, 160), approver: d.approver?.displayName || null, leadDays: d.leadDays })),
@@ -131,12 +132,15 @@ export async function checkChangeImpact(payload, context) {
     if (!part) throw new AppError(ErrorCodes.VALIDATION, 'A valid part number is required (for example BC-X200).');
     const own = await getHoldsForPart(part);
     // Also report when the part is the *proposed* replacement on an active ECO.
-    const proposed = (await listHolds({ max: 2000 })).filter((h) => cleanPart(h.proposedPart || '') === part);
+    const all = await listHolds({ max: 2000 });
+    const proposed = all.filter((h) => cleanPart(h.proposedPart || '') === part);
     // Check the controlling ECOs' live status, so a missed event can't leave a stale (or missing) hold.
     const live = await reconcileHolds([...own, ...proposed]);
     const direct = live.slice(0, own.length).filter((h) => h.active);
+    // The part may be an assembly that contains a held component.
+    const containing = (await reconcileHolds(all.filter((h) => (h.assemblies || []).some((a) => a.part === part)))).filter((h) => h.active);
     const asProposed = live.slice(own.length).filter((h) => h.active);
-    const visible = await visibleKeys([...direct, ...asProposed].map((h) => h.ecoKey));
+    const visible = await visibleKeys([...direct, ...asProposed, ...containing].map((h) => h.ecoKey));
     const view = (h) => holdView(h, !visible.has(h.ecoKey));
     const holds = direct.map(view);
     const incoming = asProposed.map(view);
@@ -154,7 +158,16 @@ export async function checkChangeImpact(payload, context) {
       summary = `${part} has no active RippleGuard ECO hold.`;
     }
     if (incoming.length) summary += ` ${part} is the proposed replacement part on ${unique(incoming.map((h) => h.ecoKey)).join(', ')} (not yet released).`;
-    return { partNumber: part, onHold: holds.length > 0, holds, proposedOn: incoming, recommendation, summary };
+    // A relation read from a Confluence page is only repeated to callers who can see the ECO; imported BOMs are site-wide.
+    const containsHeld = containing
+      .filter((h) => visible.has(h.ecoKey) || h.assemblies.some((a) => a.part === part && a.source === 'import'))
+      .map((h) => ({ component: h.part, ecoKey: h.ecoKey }));
+    if (containsHeld.length) {
+      const names = unique(containsHeld.map((c) => `${c.component} (${c.ecoKey})`)).join(', ');
+      summary += ` WARNING: ${part} contains component(s) on ECO hold: ${names}. Check before building.`;
+      if (!holds.length) recommendation = 'Check before building: this assembly contains a held component';
+    }
+    return { partNumber: part, onHold: holds.length > 0, holds, proposedOn: incoming, containsHeld, recommendation, summary };
   });
 }
 
@@ -241,6 +254,7 @@ export async function simulatePartChange(payload, context) {
       out.documents = [];
       out.tickets = [];
       out.conflicts = [];
+      out.usedIn = [];
     }
     return { ...out, restricted, summary: `${analysisSummary(sim, 'Simulation of')} Nothing was written. ${sim.narrative ? truncate(sim.narrative, 400) : ''}`.trim() };
   });

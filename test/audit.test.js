@@ -11,6 +11,10 @@ import { postRedlines } from '../src/services/redlineService.js';
 import { publishReport } from '../src/services/reportService.js';
 import { saveConfig, getAnalysis, updateEcoIndex, getEcoIndex, listHolds } from '../src/services/storage.js';
 import { uiResolver } from '../src/handlers/resolvers.js';
+import { importBom } from '../src/services/bomService.js';
+import { redactAnalysisForViewer } from '../src/services/visibility.js';
+import { checkChangeImpact } from '../src/handlers/actions.js';
+import { bomEdgesFromPage, whereUsed, parseBomCsv, extractParts } from '../src/domain/index.js';
 import { saveProfile } from '../src/services/ecoProfile.js';
 import { productionGate } from '../src/handlers/validator.js';
 import { pipelineConsumer } from '../src/handlers/autopilot.js';
@@ -149,4 +153,37 @@ test('an administrator can lift the hold of a deleted ECO, and nobody can lift o
   site.currentUser = 'u-lead';
   assert.equal((await call('page.releaseOrphanHold', { ecoKey: 'ENG-1' })).data.released, true);
   assert.ok((await listHolds()).every((h) => !h.active));
+});
+
+const table = (...rows) => `<table><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td><p>${c}</p></td>`).join('')}</tr>`).join('')}</tbody></table>`;
+
+test('where-used traces a part up through Confluence BOMs and the imported CSV', async () => {
+  const site = installFakeSite();
+  await saveConfig(approverConfig());
+  seedEco(site);
+  site.addPage({ id: '102', title: 'BOM PCA-100 Connector Board', storage: table(['Part number', 'Qty'], ['BC-X200', '2']) });
+  await importBom('parent,child\nES-300,PCA-100\nES-300,ES-300\nFLEET-9,ES-300');
+  const analysis = await runAnalysis({ issueKey: 'ENG-1', accountId: 'u-eng' });
+  assert.deepEqual(analysis.impacts.assemblies.map((a) => [a.part, a.level]), [['PCA-100', 1], ['ES-300', 2], ['FLEET-9', 3]]);
+  assert.ok(analysis.risk.factors.some((f) => f.id === 'where-used'));
+  const check = await checkChangeImpact({ partNumber: 'ES-300' }, { accountId: 'u-eng' });
+  assert.equal(check.onHold, false);
+  assert.deepEqual(check.containsHeld, [{ component: 'BC-X200', ecoKey: 'ENG-1' }]);
+
+  // hiding the only BOM page hides everything found through it
+  site.currentUser = 'u-other';
+  site.hiddenPages.add('102');
+  const { analysis: seen } = await redactAnalysisForViewer(analysis, { as: 'user' });
+  assert.deepEqual(seen.impacts.assemblies, []);
+  assert.doesNotMatch(JSON.stringify(seen.risk), /PCA-100|FLEET-9/);
+});
+
+test('BOM parsing handles indented levels, parent columns, cycles and standard fasteners', () => {
+  const indented = table(['Level', 'Part number'], ['1', 'SUB-10'], ['2', 'BC-X200']);
+  assert.deepEqual(bomEdgesFromPage('BOM TOP-100', indented), [{ child: 'SUB-10', parent: 'TOP-100' }, { child: 'BC-X200', parent: 'SUB-10' }]);
+  const cyclic = [{ child: 'A-1', parent: 'B-2' }, { child: 'B-2', parent: 'A-1' }];
+  assert.deepEqual(whereUsed(['A-1'], cyclic).map((a) => a.part), ['B-2']);
+  assert.deepEqual(parseBomCsv('Assembly;Part number\nPCA-100;BC-X200\nbad;;').edges, [['PCA-100', 'BC-X200']]);
+  assert.deepEqual(extractParts('Replace DIN933-M8x20 with ISO4017-M8x20'), ['DIN933-M8X20', 'ISO4017-M8X20']);
+  assert.deepEqual(extractParts('Tighten the M8x20 screws per ISO 9001'), []);
 });

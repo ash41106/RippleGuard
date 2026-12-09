@@ -22,6 +22,7 @@ export { normalizeImpacts, ticketQty } from './impacts.js';
 export { classifyChange, CHANGE_TYPE_LABELS } from './classify.js';
 export { determineDepartments } from './approvals.js';
 export { scoreRisk, riskBand } from './risk.js';
+export { bomPart, bomEdgesFromPage, parseBomCsv, whereUsed, assemblyOfPage, MAX_CSV_ROWS } from './bom.js';
 export { estimateDelay } from './delay.js';
 export { recommendDisposition, STOCK_LOCATION_LABELS } from './disposition.js';
 export { mapCompliance, COMPLIANCE_DISCLAIMER, FRAMEWORK_LABELS } from './compliance.js';

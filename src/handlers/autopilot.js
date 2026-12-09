@@ -165,7 +165,7 @@ function summaryComment({ analysis, approvals, redlines, errors, siteUrl, issueK
     const docs = analysis.impacts?.documents || [];
     const tickets = analysis.impacts?.tickets || [];
     // The comment is visible to everyone who can see the ECO, so it gives counts, not titles gathered for one user.
-    blocks.push(adf.p(adf.strong('Blast radius: '), `${docs.length} document(s), ${tickets.length} open ticket(s), ${conflicts.length} conflicting ECO(s).`));
+    blocks.push(adf.p(adf.strong('Blast radius: '), `${docs.length} document(s), ${tickets.length} open ticket(s), ${conflicts.length} conflicting ECO(s), ${(analysis.impacts?.assemblies || []).length} higher assembly(ies).`));
     const depts = (analysis.departments || []).filter((d) => d.required);
     if (depts.length) blocks.push(adf.p(adf.strong('Required departments')), adf.bullets(depts.map((d) => `${d.label}${d.approver?.displayName ? ` → ${d.approver.displayName}` : ''}`)));
   }

@@ -9,7 +9,7 @@ const DOC_KINDS = ['sop', 'work-instruction', 'bom', 'test-procedure', 'spec', '
 /**
  * Normalise an Impacts object so every list exists and every item has the expected fields.
  * @param {object} impacts
- * @returns {{documents:any[], tickets:any[], conflicts:any[], people:any[]}}
+ * @returns {{documents:any[], tickets:any[], conflicts:any[], people:any[], assemblies:any[]}}
  */
 export function normalizeImpacts(impacts) {
   const i = obj(impacts);
@@ -41,7 +41,8 @@ export function normalizeImpacts(impacts) {
   const people = arr(i.people)
     .filter((p) => p && typeof p === 'object' && str(p.accountId))
     .map((p) => ({ ...p, accountId: str(p.accountId), displayName: str(p.displayName) || str(p.accountId), roles: arr(p.roles).map(str) }));
-  return { documents, tickets, conflicts, people };
+  const assemblies = arr(i.assemblies).filter((a) => a && typeof a === 'object' && str(a.part));
+  return { documents, tickets, conflicts, people, assemblies };
 }
 
 /** Open (not done) tickets. */

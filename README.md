@@ -12,7 +12,7 @@
   <img alt="Teamwork Graph" src="https://img.shields.io/badge/Teamwork-Graph-E2B203?style=for-the-badge"/>
 </p>
 <p>
-  <img alt="Tests" src="https://img.shields.io/badge/tests-100%20passing-22A06B?style=flat-square"/>
+  <img alt="Tests" src="https://img.shields.io/badge/tests-105%20passing-22A06B?style=flat-square"/>
   <img alt="Node" src="https://img.shields.io/badge/node-22%2B-339933?style=flat-square&logo=node.js&logoColor=white"/>
   <img alt="React" src="https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=black"/>
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square"/>
@@ -78,10 +78,11 @@ Click any node to open the Confluence page or Jira issue.
 | 🧪 | **What-If Simulator** | Sandbox a change *before* writing an ECO. Returns a risk score (0–100), an estimated delay in days with the critical path, Class I/II and the departments involved. Nothing is created and nobody is notified. One click converts it into an official ECO. |
 | 📐 | **Change classification** | Real configuration-management semantics: **form / fit / function**, interchangeability, Class I/II, and requalification triggers (**FAI** per AS9102, **PPAP** per IATF 16949, design validation for ISO 13485/QMSR). |
 | 📊 | **Explainable risk** | No black box. Every point is a named factor with its reason: *"Not interchangeable +15"*, *"PO-44817 open for 5,000 pcs +8"*, *"ENG-50 changes the same part +8"*. |
-| 👥 | **Approver routing** | Picks Quality, Procurement, Safety, Manufacturing, Regulatory and Document Control from the actual impact. Approvers come from your configuration, SOP owners and ticket assignees, balanced by **open workload from Teamwork Graph**. |
+| 👥 | **Approver routing** | Picks Quality, Procurement, Safety, Manufacturing, Regulatory and Document Control from the actual impact. Approvers come from your configuration, SOP owners and ticket assignees, balanced by **open workload from Teamwork Graph**. Admins can make departments mandatory per change type, and re-running an analysis never drops a requirement within a revision. |
 | ⛔ | **Hard production gate** | A Jira **workflow validator** refuses *Ready for Production* or *Done* while any RippleGuard approval is open, and names the people it is waiting on. |
 | ✍️ | **Auto-redline SOPs** | Posts a draft redline on each affected Confluence SOP, showing the exact paragraph or table row with the old spec ~~struck in red~~ and the new spec in green. Idempotent per page version. |
 | 📦 | **Disposition &amp; effectivity** | Advice per stock location (stores, WIP, finished goods, supplier, field): use-as-is, use-up, rework, scrap or return-to-vendor, plus field-retrofit warnings for safety-critical changes. |
+| 🧩 | **Where-used tracing** | Follows the changed part up through sub-assemblies, from BOM tables on Confluence pages and an imported CSV. The check for an assembly warns when it contains a held component. |
 | 🔗 | **Conflicting-change detection** | Flags any other open ECO touching the same part number. This is the costliest miss in real change boards. |
 | 🧾 | **Audit-ready compliance report** | One click publishes a Confluence page with the clause matrix (ISO 9001, ISO 13485, FDA QMSR, AS9100, IATF 16949), approvals and sign-offs, and blast radius. |
 | 🔐 | **Tamper-evident ledger** | Every ECO event is **SHA-256 hash-chained** in Forge storage. Change one past event and verification shows *TAMPER DETECTED at #n*. |
@@ -256,7 +257,7 @@ forge install -e production --site <your-site>.atlassian.net --product jira
 ## 🧪 Quality
 
 ```bash
-npm test          # 100 tests: domain engine + integration tests on an in-memory Jira/Confluence/KVS (node:test)
+npm test          # 105 tests: domain engine + integration tests on an in-memory Jira/Confluence/KVS (node:test)
 npm run smoke     # end-to-end smoke of every service against a mocked Forge runtime
 npm run build     # both Custom UI bundles
 ```
@@ -267,6 +268,9 @@ The manifest is validated with Atlassian's own `@forge/manifest` validator. Ever
 - **Rovo chat and MCP are not verified live.** The agent, skill and MCP server are declared in the manifest and pass `forge lint`, but the test site's UI offered no way to open Rovo chat.
 - **Autopilot is not verified live.** Jira issue events did not appear to reach the production install. Release and reopen are therefore also recorded when the issue panel is opened, and part-hold lookups reconcile on read; the label autopilot depends on the event trigger.
 - **Part-number extraction is heuristic.** It understands formats like `BC-X200`, `1N4148`, `74HC595`, `123-456-789`, and plain numbers after "P/N", "part number", "replaced by" or "supersedes". Dates, package names (TO-220, SOT-23) and reference designators (R12, C14) are deliberately ignored; material grades and bare numbers with no context are not parsed. Always review the extracted parts in the **Profile** tab; edits are saved and bind the approvals to that revision.
+- **Where-used depends on how BOMs are written.** Confluence pages classed as BOMs need a table with a part-number column; the assembly comes from a parent or level column, an "Assembly:" line or the page title. The live search follows a few levels; import a CSV for deep structures.
+- **Document search sees what the person running the analysis sees.** Use "Always-required approvals" in Settings for departments that must never be left out.
+- **A deleted ECO may keep its hold** if Jira's delete event does not arrive; an administrator can lift it in Part Hold Lookup.
 - **Only tracked ECOs are gated.** An issue becomes an ECO by label, issue type or summary prefix; until RippleGuard has analysed it or created approvals, a transition on an issue that no longer matches those rules is not gated (failing open avoids freezing unrelated workflows). Attach the validator only to your ECO issue type's workflow.
 - **Sign-offs bind to the structured change** (parts, form/fit/function, safety, regulatory, effectivity, change type), not to every word. Editing prose without changing those facts does not reset approvals; re-run the analysis and review the Profile tab after any substantive rewrite.
 - **The gate applies only to workflows where a Jira admin attached the RippleGuard validator.**

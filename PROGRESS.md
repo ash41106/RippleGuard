@@ -16,7 +16,7 @@
 | Research: Forge APIs, competitors, domain | ✅ Done | `docs/research/` |
 | `manifest.yml` | ✅ Validated with Atlassian's `@forge/manifest` validator; all 25 scopes checked against the scope registry | `manifest.yml` |
 | Architecture & contracts | ✅ Done | `docs/ARCHITECTURE.md` |
-| Domain engine | ✅ Done; 100 unit + integration tests passing | `src/domain`, `test/` |
+| Domain engine | ✅ Done; 105 unit + integration tests passing | `src/domain`, `test/` |
 | Integration layer | ✅ Done; `npm run smoke` passes against a mocked Forge runtime | `src/services`, `src/handlers` |
 | Custom UI: issue panel + global page | ✅ Done; builds cleanly, light/dark, narrow widths | `static/ui` |
 | Backend correctness review | ✅ Done, 6 runtime bugs fixed (see log) | — |
@@ -66,6 +66,14 @@
 | `redlines:{KEY}` | redline bookkeeping |
 
 ## Log
+
+### 2026-12-09, Step 11: real-world gaps (**not yet deployed**)
+- Where-used tracing: Confluence BOM tables + admin CSV import (`src/domain/bom.js`, `src/services/bomService.js`, KVS `bom:*`).
+- Always-required departments per change type; requirements only ratchet up within a revision.
+- Administrators can lift the hold of an ECO that no longer exists.
+- `DIN933-M8x20` style fasteners are recognised; report snippets end on a word.
+- Still needs a live check: the new Settings cards, the "Used in" card and CSV import.
+
 
 ### 2026-12-09, Step 10: pre-submission audit (fixed and deployed to production as v2.2.0)
 Each defect has a failing-then-passing test in `test/audit.test.js`.

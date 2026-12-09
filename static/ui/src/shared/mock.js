@@ -618,6 +618,8 @@ export async function mockInvoke(name, payload = {}) {
     case 'page.getServiceDesks':
       await wait(300);
       return ok(DESKS);
+    case 'page.getBom':
+      return { ok: true, data: { rows: 0, chunks: 0, updatedAt: null } };
     case 'page.getConfig':
       await wait(400);
       return ok({ config: CONFIG, isAdmin: IS_ADMIN });

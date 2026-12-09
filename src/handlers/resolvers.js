@@ -18,6 +18,7 @@ import { publishReport } from '../services/reportService.js';
 import { seedSample, resetSample, getSampleStatus } from '../services/seeder.js';
 import { getCapabilities, diagnostics } from '../services/capabilities.js';
 import { redactAnalysisForViewer } from '../services/visibility.js';
+import { getBomStatus, importBom, clearBom } from '../services/bomService.js';
 import { reconcileHolds, syncEcoStatus, deactivateDeletedEco } from '../services/holds.js';
 import { isEco, loadIssue, getProfile, saveProfile, sanitizeProfile, PROFILE_PROPERTY } from '../services/ecoProfile.js';
 import {
@@ -501,6 +502,21 @@ define('page.saveConfig', async (payload, context) => {
   const config = await saveConfig(next);
   log('config.saved', { by: context.accountId });
   return { config };
+});
+
+define('page.getBom', async () => getBomStatus());
+
+define('page.importBom', async (payload, context) => {
+  if (!(await jira.isJiraAdmin())) throw new AppError(ErrorCodes.FORBIDDEN, 'Only Jira administrators can import a bill of materials.');
+  const csv = String(payload.csv || '');
+  if (csv.length > 600_000) throw new AppError(ErrorCodes.VALIDATION, 'The file is too large (limit about 600 KB).');
+  return importBom(csv, context.accountId);
+});
+
+define('page.clearBom', async () => {
+  if (!(await jira.isJiraAdmin())) throw new AppError(ErrorCodes.FORBIDDEN, 'Only Jira administrators can remove the bill of materials.');
+  await clearBom();
+  return getBomStatus();
 });
 
 define('page.searchUsers', async (payload) => {

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { invoke, errorMessage } from '../shared/api.js';
 import Icon from '../shared/components/Icon.jsx';
-import { Avatar, Banner, Button, Card, Chip, ChipsInput, ErrorState, Field, Lozenge, MultiSelect, Select, Skeleton, Spinner, TextArea, TextInput, Toggle, useDebounced, useToast } from '../shared/components/ui.jsx';
+import { Avatar, Banner, Button, Card, Chip, ChipsInput, ErrorState, Field, formatDate, Lozenge, MultiSelect, Select, Skeleton, Spinner, TextArea, TextInput, Toggle, useDebounced, useToast } from '../shared/components/ui.jsx';
 import { FRAMEWORKS } from '../shared/components/ecoFields.jsx';
 import { PageHead } from './common.jsx';
 
@@ -250,6 +250,8 @@ export default function Settings() {
         </div>
       </Card>
 
+      <BomImport disabled={ro} />
+
       <div className="rg-grid-2">
         <Card title="Compliance frameworks" icon="shield" subtitle="Clauses mapped in the Compliance tab and audit report">
           <MultiSelect label="Compliance frameworks" options={FRAMEWORKS} values={form.frameworks || []} disabled={ro} onChange={(v) => set(['frameworks'], v)} />
@@ -288,6 +290,55 @@ export default function Settings() {
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** CSV bill of materials: saved immediately, separately from the other settings. */
+function BomImport({ disabled }) {
+  const toast = useToast();
+  const [status, setStatus] = useState(null);
+  const [csv, setCsv] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    invoke('page.getBom').then(setStatus).catch(() => setStatus(null));
+  }, []);
+
+  const run = async (name, payload, title) => {
+    setBusy(true);
+    try {
+      const res = await invoke(name, payload);
+      setStatus(res);
+      setCsv('');
+      toast.push({ title, body: res.skippedCount ? `${res.rows} rows saved; ${res.skippedCount} line(s) skipped (first: line ${res.skipped[0]}).` : `${res.rows} rows.` });
+    } catch (e) {
+      toast.push({ tone: 'error', title: 'Bill of materials not changed', body: errorMessage(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card title="Bill of materials" icon="part" subtitle="Lets RippleGuard trace which higher assemblies contain a changed part. BOM tables on Confluence pages are read automatically; import a CSV for BOMs kept elsewhere.">
+      <div className="rg-col" style={{ gap: 12 }}>
+        <span className="rg-small rg-muted">{status?.rows ? `${status.rows} parent–child rows imported ${formatDate(status.updatedAt)}.` : 'No CSV imported.'}</span>
+        {!disabled ? (
+          <>
+            <input type="file" accept=".csv,.txt,.tsv" aria-label="Choose a CSV file" onChange={async (e) => setCsv((await e.target.files?.[0]?.text()) || '')} />
+            <TextArea mono rows={5} value={csv} onChange={(e) => setCsv(e.target.value)} placeholder={'parent,child\nPCA-100,BC-X200\nES-300,PCA-100'} aria-label="BOM rows" />
+            <div className="rg-row-wrap" style={{ gap: 8 }}>
+              <Button variant="primary" loading={busy} disabled={!csv.trim()} onClick={() => run('page.importBom', { csv }, 'Bill of materials imported')}>
+                Import (replaces the previous one)
+              </Button>
+              {status?.rows ? (
+                <Button variant="subtle" disabled={busy} onClick={() => run('page.clearBom', {}, 'Imported bill of materials removed')}>
+                  Remove
+                </Button>
+              ) : null}
+            </div>
+          </>
+        ) : null}
+      </div>
+    </Card>
   );
 }
 
