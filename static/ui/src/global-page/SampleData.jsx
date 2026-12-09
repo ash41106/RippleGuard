@@ -19,14 +19,14 @@ function itemLabel(it) {
 const SEED_STEPS = [
   'Creating Confluence pages: SOP-ASM-014, WI-TST-022, BOM Rev C, SPEC-ELC-031',
   'Creating supplier ticket SUP-17 (PO-44817, Voltix Interconnect Ltd.)',
-  'Creating ECO ENG-42 and conflicting ECO ENG-50',
+  'Creating the main ECO and a conflicting ECO on the same part',
   'Linking pages, tickets and parts',
   'Indexing for search',
 ];
 
 const TRY_NEXT = (ecoKey) => [
   { title: `Open ${ecoKey}`, body: 'Find the RippleGuard Impact Radar panel on the issue.' },
-  { title: 'Run impact analysis', body: 'Watch the blast radius ripple out to SOPs, the supplier PO, approvers and ENG-50.' },
+  { title: 'Run impact analysis', body: 'Watch the blast radius ripple out to SOPs, the supplier PO, approvers and the conflicting ECO.' },
   { title: 'Try transitioning the ECO to Done', body: 'The production gate blocks it and lists exactly what is missing.' },
   { title: 'Create approvals', body: 'Quality, Procurement, Safety and Manufacturing sub-tasks are created and assigned.' },
   { title: 'Ask Rovo', body: '“@RippleGuard What breaks if we replace BC-X200?”' },
@@ -132,7 +132,7 @@ export default function SampleData({ onChanged }) {
             <div style={{ flex: '1 1 300px', minWidth: 0 }}>
               <h2 style={{ fontSize: 20, lineHeight: '24px' }}>Your EV scooter scenario is ready</h2>
               <p className="rg-subtle" style={{ marginTop: 4 }}>
-                Created {countOf(seeded.created?.pages)} Confluence pages, {countOf(seeded.created?.tickets)} tickets and {countOf(seeded.created?.ecos)} ECOs.
+                Created {countOf(seeded.created?.pages)} Confluence pages, {countOf(seeded.created?.tickets)} supplier {countOf(seeded.created?.tickets) === 1 ? 'ticket' : 'tickets'} and {countOf(seeded.created?.ecos)} ECOs.
               </p>
               {seeded.warnings?.length ? (
                 <div style={{ marginTop: 12 }}>
@@ -178,11 +178,11 @@ export default function SampleData({ onChanged }) {
             </Lozenge>
             <h2 style={{ fontSize: 20, lineHeight: '26px', margin: '8px 0 4px' }}>Load a realistic EV scooter battery-pack scenario in 30 seconds</h2>
             <p className="rg-subtle">
-              ECO <b>ENG-42</b> replaces battery connector <span className="rg-code">BC-X200</span> with <span className="rg-code">BC-Y350</span> on the ES-300 pack. It ripples into SOP-ASM-014,
+              The main ECO replaces battery connector <span className="rg-code">BC-X200</span> with <span className="rg-code">BC-Y350</span> on the ES-300 pack. It ripples into SOP-ASM-014,
               WI-TST-022, the BOM, a connector spec, an open purchase order with Voltix Interconnect Ltd. and a conflicting plating ECO.
             </p>
             <ul className="rg-row-wrap" style={{ listStyle: 'none', padding: 0, margin: '12px 0 0', gap: 8 }}>
-              {['5 Confluence pages', '2 ECOs', '3 tickets', 'JSM request (optional)'].map((x) => (
+              {['5 Confluence pages', '2 ECOs', '1 supplier ticket', 'JSM request (optional)'].map((x) => (
                 <li key={x} className="rg-chip rg-chip--outline">
                   <Icon name="check" size={12} color="var(--rg-success)" /> {x}
                 </li>
