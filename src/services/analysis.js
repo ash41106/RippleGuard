@@ -194,6 +194,8 @@ async function searchDocuments(as, parts, dl) {
       continue;
     }
     for (const h of r.value.hits) {
+      // RippleGuard's own audit reports quote the part number; they are output, not controlled documents.
+      if (/^ECO Audit Report — /.test(String(h.title || ''))) continue;
       const prev = byId.get(h.id);
       if (prev) prev.searchParts.push(r.value.part);
       else byId.set(h.id, { ...h, searchParts: [r.value.part] });
