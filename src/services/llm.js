@@ -43,8 +43,32 @@ export async function lastLlmStatus() {
 export async function complete(messages, { model = DEFAULT_MODEL, maxTokens = 400, timeoutMs = 12000 } = {}) {
   const res = await withTimeout(chatImpl({ model, messages, max_completion_tokens: maxTokens }), timeoutMs, 'forge-llm chat');
   const text = responseText(res);
-  if (!text) throw new Error('LLM returned an empty response');
+  if (!text) {
+    // Usually the token budget was spent before any visible text (finish_reason "length"); keep the shape for diagnosis.
+    const choice = res?.choices?.[0];
+    const finish = choice?.finish_reason || 'unknown';
+    log('llm.empty', { model, maxTokens, finish, usage: res?.usage || null, contentType: Array.isArray(choice?.message?.content) ? 'parts' : typeof choice?.message?.content });
+    const err = new Error(`LLM returned an empty response (finish_reason: ${finish})`);
+    err.emptyResponse = true;
+    err.finishReason = finish;
+    throw err;
+  }
   return text;
+}
+
+/** Chat that retries once with a larger token budget when the first answer comes back empty. */
+async function completeWithRetry(messages, opts = {}) {
+  const total = opts.timeoutMs || 12000;
+  const started = Date.now();
+  try {
+    return await complete(messages, opts);
+  } catch (err) {
+    if (!err.emptyResponse) throw err;
+    // The retry shares the caller's deadline; it never extends it.
+    const left = total - (Date.now() - started);
+    if (left < 2500) throw err;
+    return complete(messages, { ...opts, maxTokens: Math.min((opts.maxTokens || 400) * 3, 3000), timeoutMs: left });
+  }
 }
 
 /**
@@ -63,7 +87,7 @@ export async function generateNarrative(analysis, config, { timeoutMs = 12000 } 
   if (!config?.ai?.narratives) return { text: fallback(), source: 'template' };
   try {
     const messages = buildNarrativeMessages(analysis);
-    const text = await complete(messages, { model: config.ai.model || DEFAULT_MODEL, maxTokens: 400, timeoutMs });
+    const text = await completeWithRetry(messages, { model: config.ai.model || DEFAULT_MODEL, maxTokens: 1000, timeoutMs });
     await recordStatus(true, 'narrative ok');
     return { text: text.slice(0, 3000), source: 'llm' };
   } catch (err) {
@@ -88,7 +112,7 @@ export async function extractIntentWithLlm(text, config, { timeoutMs = 8000 } = 
     { role: 'user', content: text.slice(0, 4000) }
   ];
   try {
-    const out = await complete(messages, { model: config.ai.model || DEFAULT_MODEL, maxTokens: 80, timeoutMs });
+    const out = await completeWithRetry(messages, { model: config.ai.model || DEFAULT_MODEL, maxTokens: 300, timeoutMs });
     const json = JSON.parse(out.slice(out.indexOf('{'), out.lastIndexOf('}') + 1));
     const upper = text.toUpperCase();
     const ok = (p) => (typeof p === 'string' && p.trim() && upper.includes(p.trim().toUpperCase()) ? p.trim().toUpperCase() : null);

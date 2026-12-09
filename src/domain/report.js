@@ -163,7 +163,7 @@ export function buildAuditReport(input) {
             x(String(d.depth)),
             d.safetySignals.map((s) => status('Red', s)).join(' '),
             x(str(d.ownerName)),
-            x(truncate(d.matches.map((m) => str(m.snippet) || str(m.part)).filter(Boolean).slice(0, 2).join(' / '), 300)),
+            x(truncate(d.matches.map((m) => str(m.snippet) || str(m.part)).filter(Boolean).slice(0, 1).join(' / '), 160)),
           ]),
         )
       : p('<em>No affected documents found.</em>'),
