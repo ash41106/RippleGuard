@@ -67,7 +67,7 @@
 
 ## Log
 
-### 2026-12-09, Step 10: pre-submission audit (fixed, **not yet deployed**)
+### 2026-12-09, Step 10: pre-submission audit (fixed and deployed to production as v2.2.0)
 Each defect has a failing-then-passing test in `test/audit.test.js`.
 - Audit report showed rejected, ineligible and earlier-revision approvals as **Approved**, and kept clause evidence from old revisions.
 - Gate: the approval label on a never-analysed ECO let it be released.
