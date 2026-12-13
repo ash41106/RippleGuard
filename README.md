@@ -115,7 +115,7 @@ Click any node to open the Confluence page or Jira issue.
 
 ## ✅ Live status
 
-RippleGuard **v2.0.0 is deployed to Forge production** and installed on a live Jira + Confluence Cloud site (9 December 2026), using the sample EV battery-pack scenario.
+RippleGuard **v2.3.0 is deployed to Forge production** and installed on a live Jira + Confluence Cloud site (9 December 2026), using the sample EV battery-pack scenario.
 
 | Step | Seen on the live site |
 |---|---|

@@ -21,9 +21,11 @@
 | Custom UI: issue panel + global page | ✅ Done; builds cleanly, light/dark, narrow widths | `static/ui` |
 | Backend correctness review | ✅ Done, 6 runtime bugs fixed (see log) | — |
 | README, screenshots, GIFs, diagrams | ✅ Done | `README.md`, `docs/assets/` |
-| Demo video script | ✅ Done | `docs/DEMO_SCRIPT.md` |
+| Demo video script | ✅ Rewritten 2026-12-13 for 3:00, verified-live scenes only | `docs/DEMO_SCRIPT.md` |
 | App registered (`forge register`), `app.rovo` block added, `forge lint` clean | ✅ Done 2026-12-09 | `manifest.yml` |
-| Deploy to a real site + live end-to-end test | ✅ Done 2026-12-09; production v2.0.0 installed on Jira + Confluence | see Log, step 9 |
+| Deploy to a real site + live end-to-end test | ✅ Done 2026-12-09; production v2.3.0 installed on Jira + Confluence | see Log, steps 9–11 |
+| Teamwork Graph work-item query | 🔧 Fixed in code 2026-12-13, not deployed yet | see Log, step 12 |
+| Devpost text, Marketplace listing, privacy and support pages | ✅ Drafted 2026-12-13 | `docs/submission/` |
 | Rovo chat, MCP tool call, label autopilot on the live site | ⚠️ Not verified | see Open items |
 | Installation link (developer console → Distribution) | ⏳ Pending | — |
 | Record the demo video, YouTube upload, Devpost form | ⏳ Pending | — |
@@ -66,6 +68,13 @@
 | `redlines:{KEY}` | redline bookkeeping |
 
 ## Log
+
+### 2026-12-13, Step 12: Teamwork Graph fix and submission drafts (not deployed yet)
+- `jiraWorkItem(id:)` does not exist on the live schema. `workItem()` now uses `node(id:)`; if that fails too it reports `unsupported`, which no longer becomes the analysis's "first error" or a Teamwork Graph warning.
+- Diagnostics (`selfTest`) now lists the curated `jiraWorkItem*` / `atlassianUser*` / `confluencePage*` root fields the site offers (also logged as `twg.curated_fields`), so the right field names can be confirmed live.
+- Demo script rewritten for 3:00 using only verified-live scenes, with optional scenes gated on a live check.
+- Drafted `docs/submission/`: `DEVPOST.md`, `MARKETPLACE.md`, `PRIVACY.md`, `SUPPORT.md`.
+- Next: deploy, run Diagnostics, check `forge logs` for `twg.curated_fields` and `twg.enrich`.
 
 ### 2026-12-09, Step 11: real-world gaps (deployed to production as v2.3.0)
 - Where-used tracing: Confluence BOM tables + admin CSV import (`src/domain/bom.js`, `src/services/bomService.js`, KVS `bom:*`).
@@ -208,8 +217,8 @@ Still open: re-score with a fresh strict tester, UI mock scenarios for the new s
    - [ ] Developer console → Distribution → start sharing, copy the installation link.
    - [ ] Capture live screenshots (`docs/SCREENSHOTS.md`) and enable them in the README.
    - [ ] Record the demo (about 3 minutes, `docs/DEMO_SCRIPT.md`), upload to YouTube.
-   - [ ] Marketplace listing: vendor account, privacy and support URLs.
-   - [ ] Devpost form.
+   - [ ] Marketplace listing: vendor account; texts and privacy/support pages are in `docs/submission/`.
+   - [ ] Devpost form: text is in `docs/submission/DEVPOST.md`.
 4. **Debugging:** `forge logs -e production -n 60`. Every service logs structured JSON (`{"at":"analysis.done",...}`).
 5. **Local UI development:** `cd static/ui && npm run dev` (panel) or `npm run dev:page` (global page), with mock data.
 
@@ -218,13 +227,14 @@ Still open: re-score with a fresh strict tester, UI mock scenarios for the new s
 - [ ] **Rovo chat** could not be opened on the test site; the agent, skill and actions are untested live.
 - [ ] **MCP:** call `check-change-impact` from an external client.
 - [ ] **What-If Simulator and Part Hold Lookup:** click through on the live site before recording.
+- [ ] **Teamwork Graph:** after deploying step 12, confirm in Diagnostics whether `node(id:)` works and which curated fields exist; confirm linked-page (depth-2) discovery returns pages.
+- [ ] **v2.3.0 features:** check the new Settings cards, the "Used in" card and CSV import live.
 - [ ] **Leftover development install** on Jira shows a second "Dev" RippleGuard in menus (uninstall failed with `fetch failed`).
-- [ ] **Cosmetic:** report snippets can cut mid-word.
 - [ ] **Dashboard scale:** `page.getDashboard` loads up to 500 analyses. Paginate if this becomes slow.
 
 ## Ideas backlog (ranked)
 1. **Marketplace submission**, for the bonus prize.
-2. **Confluence BOM-table parsing** into a reverse where-used index stored in Forge SQL. This gives multi-level BOM ripple.
+2. **Forge SQL where-used index.** BOM-table parsing shipped in v2.3.0 (KVS); moving it to Forge SQL would scale multi-level ripple.
 3. **CCB meeting packet:** an agenda of pending ECOs with recommended decisions, as a Rovo action plus a Confluence page.
 4. **Jira Assets** for live inventory quantities used in disposition.
 5. **`graph:connector`** to publish part and ECO objects into Teamwork Graph.

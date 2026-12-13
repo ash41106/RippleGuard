@@ -121,22 +121,43 @@ export async function assignedWorkload(accountId, timeoutMs = 5000) {
   return { status: 'ok', count: countEdges(res.data), detail: 'assigned work items (first 25)' };
 }
 
-/** The ECO work item itself - confirms the graph has indexed it. */
+/**
+ * The ECO work item itself - confirms the graph has indexed it.
+ * Live sites reject `jiraWorkItem(id:)` ("Field 'jiraWorkItem' ... is undefined"), so this uses the
+ * standard `node(id:)` lookup. If no variant works the check is reported as 'unsupported': it is an
+ * optional confirmation, so it must not turn the whole enrichment into a warning.
+ */
 export async function workItem(cloudId, issueId, timeoutMs = 5000) {
   const ari = lit(issueAri(cloudId, issueId));
   const res = await tryVariants(
     'rippleguard_work_item',
     [
-      `query rippleguard_work_item { jiraWorkItem(id: ${ari}) { id key summary webUrl } }`,
-      `query rippleguard_work_item { jiraWorkItem(id: ${ari}) { __typename id } }`
+      `query rippleguard_work_item { node(id: ${ari}) { __typename id ... on JiraIssue { key summary webUrl } } }`,
+      `query rippleguard_work_item { node(id: ${ari}) { __typename id } }`
     ],
     timeoutMs
   );
-  if (!res.data) return { status: 'error', items: [], detail: res.error };
+  if (!res.data) return { status: 'unsupported', items: [], detail: res.error };
+  const node = res.data.node;
   const items = collectNodes(res.data);
   // A node with only an id still proves the graph has indexed the work item.
-  if (!items.length && res.data.jiraWorkItem?.id) items.push({ id: res.data.jiraWorkItem.id, key: null, title: null, url: null, type: 'JiraWorkItem' });
+  if (!items.length && node?.id) items.push({ id: node.id, key: null, title: null, url: null, type: node.__typename || 'JiraIssue' });
   return { status: 'ok', items, detail: 'work item indexed' };
+}
+
+/**
+ * Lists the root query fields whose names start with jiraWorkItem / atlassianUser / confluencePage,
+ * so Diagnostics shows which curated fields this site really offers. Returns null if introspection is off.
+ */
+export async function curatedFields(timeoutMs = 5000) {
+  try {
+    const { data } = await graphql('query rippleguard_fields { __schema { queryType { fields { name } } } }', {}, 'rippleguard_fields', timeoutMs);
+    const names = (data?.__schema?.queryType?.fields || []).map((f) => f?.name).filter((n) => typeof n === 'string');
+    if (!names.length) return null;
+    return names.filter((n) => /^(jiraWorkItem|atlassianUser|confluencePage)/.test(n)).sort();
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -145,9 +166,11 @@ export async function workItem(cloudId, issueId, timeoutMs = 5000) {
  */
 export async function selfTest(accountId, timeoutMs = 6000) {
   if (!accountId || !ACCOUNT_RE.test(String(accountId))) return { status: 'skipped', detail: 'current user unknown' };
-  const res = await assignedWorkload(accountId, timeoutMs);
-  if (res.status !== 'ok') return { status: 'error', detail: res.detail };
-  return { status: 'ok', detail: `curated read OK: ${res.count} work item(s) assigned to you` };
+  const [res, fields] = await Promise.all([assignedWorkload(accountId, timeoutMs), curatedFields(timeoutMs)]);
+  const avail = fields ? `; curated fields: ${fields.slice(0, 20).join(', ') || 'none matched'}` : '';
+  if (fields) log('twg.curated_fields', { fields });
+  if (res.status !== 'ok') return { status: 'error', detail: `${res.detail}${avail}` };
+  return { status: 'ok', detail: `curated read OK: ${res.count} work item(s) assigned to you${avail}` };
 }
 
 export function pageIdFromAri(ari) {
@@ -202,7 +225,7 @@ export async function enrich({ cloudId, issueId, pageIds = [], accountIds = [], 
     ...(wi.items || []).map((n) => ({ kind: 'work-item', ...n, source: 'teamwork-graph' }))
   ];
   const linkedErrors = linked.filter((r) => !r.ok || r.value.res.status === 'error').length;
-  const firstError = [wi.status === 'error' ? wi.detail : null, ...loads.map((r) => (!r.ok ? r.error?.message : r.value.res.status === 'error' ? r.value.res.detail : null))]
+  const firstError = [ ...loads.map((r) => (!r.ok ? r.error?.message : r.value.res.status === 'error' ? r.value.res.detail : null))]
     .find(Boolean);
   const detail = [
     `work item: ${wi.status}`,
