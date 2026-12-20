@@ -8,3 +8,4 @@ static/ui/build/
 coverage/
 .forge/
 RippleGuard-video/
+demo/dist/

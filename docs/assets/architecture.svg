@@ -61,7 +61,7 @@
   <rect class="box" x="890" y="368" width="270" height="78" fill="#fff" stroke="#DFE1E6"/>
   <text x="908" y="398" class="h">Jira Service Management</text><text x="908" y="422" class="s">supplier requests · POs</text>
   <rect class="box" x="890" y="460" width="270" height="142" fill="#DCFFF1" stroke="#4BCE97"/>
-  <text x="908" y="490" class="h">Forge KVS</text><text x="908" y="514" class="s">config · analyses · part holds</text><text x="908" y="536" class="s">immutable ledger · sample manifest</text>
+  <text x="908" y="490" class="h">Forge KVS</text><text x="908" y="514" class="s">config · analyses · part holds</text><text x="908" y="536" class="s">tamper-evident ledger · sample data</text>
 
   <!-- flows -->
   <path class="flow" d="M312 131 C360 131 380 140 418 150"/>

@@ -1,0 +1,19 @@
+# Known limitations
+
+What RippleGuard does not do, or has not been proven to do.
+
+- **Rovo chat is not verified live.** The agent and skill are declared in the manifest and pass `forge lint`, but Rovo chat was not available on the test site. Two of the four MCP tools were checked live.
+- **Autopilot is not verified live.** Jira issue events did not appear to reach the production install. Release and reopen are therefore also recorded when the issue panel is opened, and part-hold lookups reconcile on read; the label autopilot depends on the event trigger.
+- **Part-number extraction is heuristic.** It understands formats like `BC-X200`, `1N4148`, `74HC595`, `123-456-789`, and plain numbers after "P/N", "part number", "replaced by" or "supersedes". Dates, package names (TO-220, SOT-23) and reference designators (R12, C14) are deliberately ignored; material grades and bare numbers with no context are not parsed. Part numbers with spaces (`SPA 1500`, `0 986 494 123`) are read when the text names both the old and the new one; otherwise enter them in the profile. `test/hard` holds 68 ECO texts and 67 are read as expected, but the parser was tuned on them: before tuning, 15 of 20 texts it had not seen were read correctly. Always review the extracted parts in the **Profile** tab; edits are saved and bind the approvals to that revision.
+- **Where-used depends on how BOMs are written.** Confluence pages classed as BOMs need a table with a part-number column; the assembly comes from a parent or level column, an "Assembly:" line or the page title. The live search follows a few levels; import a CSV for deep structures.
+- **Document search sees what the person running the analysis sees.** Use "Always-required approvals" in Settings for departments that must never be left out.
+- **A deleted ECO may keep its hold** if Jira's delete event does not arrive; an administrator can lift it in Part Hold Lookup.
+- **Only tracked ECOs are gated.** An issue becomes an ECO by label, issue type or summary prefix; until RippleGuard has analysed it or created approvals, a transition on an issue that no longer matches those rules is not gated (failing open avoids freezing unrelated workflows). Attach the validator only to your ECO issue type's workflow.
+- **Sign-offs bind to the structured change** (parts, form/fit/function, safety, regulatory, effectivity, change type, and the ratings, dimensions and materials named in the text), not to every word. Editing prose without changing those facts does not reset approvals; re-run the analysis and review the Profile tab after any substantive rewrite.
+- **Independence covers the reporter, the creator and anyone who edited what the ECO changes.** Running the analysis or fixing a typo doesn't disqualify an approver.
+- **New orders, service requests, ECOs and controlled-document changes after the analysis block release until it is re-run.** Controlled documents are SOPs, work instructions, BOMs, test procedures, specs and drawings. Existing sign-offs stay valid after that re-run unless it adds a department. A page the app itself can't read is reported as not re-checked, and a new document can take a few minutes to appear in Confluence search.
+- **If app storage is down**, only the default gated statuses are enforced, because custom ones are stored there.
+- **A sign-off is a Jira status change**, not an electronic signature under FDA 21 CFR Part 11.
+- **The gate applies only to workflows where a Jira admin attached the RippleGuard validator.**
+- **The ledger is tamper-evident, not tamper-proof.** The hash chain and a KVS anchor detect edits and truncation by anyone but the app itself; the Jira anchor property is only a mirror.
+- **Separation of duties is on by default** (see [Evaluate it](../JUDGES.md)); an admin can relax it in Settings.

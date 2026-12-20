@@ -16,19 +16,19 @@
 | Research: Forge APIs, competitors, domain | ✅ Done | `docs/research/` |
 | `manifest.yml` | ✅ Validated with Atlassian's `@forge/manifest` validator; all 25 scopes checked against the scope registry | `manifest.yml` |
 | Architecture & contracts | ✅ Done | `docs/ARCHITECTURE.md` |
-| Domain engine | ✅ Done; 105 unit + integration tests passing | `src/domain`, `test/` |
+| Domain engine | ✅ Done; 126 unit + integration tests passing, run by CI | `src/domain`, `test/` |
 | Integration layer | ✅ Done; `npm run smoke` passes against a mocked Forge runtime | `src/services`, `src/handlers` |
 | Custom UI: issue panel + global page | ✅ Done; builds cleanly, light/dark, narrow widths | `static/ui` |
 | Backend correctness review | ✅ Done, 6 runtime bugs fixed (see log) | — |
-| README, screenshots, GIFs, diagrams | ✅ Done | `README.md`, `docs/assets/` |
+| README, guide for judges, clips, browser demo, CI | ✅ Done 2026-12-20 | `README.md`, `JUDGES.md`, `demo/`, `.github/workflows/` |
 | Demo video script | ✅ Rewritten 2026-12-13 for 3:00, verified-live scenes only | `docs/DEMO_SCRIPT.md` |
 | App registered (`forge register`), `app.rovo` block added, `forge lint` clean | ✅ Done 2026-12-09 | `manifest.yml` |
-| Deploy to a real site + live end-to-end test | ✅ Done 2026-12-09; production v2.3.0 installed on Jira + Confluence | see Log, steps 9–11 |
+| Deploy to a real site + live end-to-end test | ✅ Done 2026-12-09; production is now v2.8.0 (2026-12-20) | see Log, steps 9–14 |
 | Teamwork Graph work-item query | ✅ Removed 2026-12-20: the site's schema has no such lookup | see Log, step 13 |
 | Devpost text, Marketplace listing, privacy and support pages | ✅ Drafted 2026-12-13 | `docs/submission/` |
-| Rovo chat, MCP tool call, label autopilot on the live site | ⚠️ Not verified | see Open items |
+| Rovo chat, two of the four MCP tools, label autopilot on the live site | ⚠️ Not verified | see Open items |
 | Installation link (developer console → Distribution) | ⏳ Pending | — |
-| Record the demo video, YouTube upload, Devpost form | ⏳ Pending | — |
+| Demo video recorded (2:57); YouTube upload and Devpost form | ⏳ Pending | — |
 | Marketplace listing submission (bonus) | ⏳ Pending | — |
 
 ## What exists (feature inventory)
@@ -68,6 +68,11 @@
 | `redlines:{KEY}` | redline bookkeeping |
 
 ## Log
+
+### 2026-12-20, Step 14: v2.8.0 live check and repository presentation
+- v2.8.0 deployed. Live: ENG-10's gate still open with 6 of 6. Editing SOP-ASM-014 after the ENG-3 analysis held the release; re-running the analysis cleared it.
+- README rewritten around clips from the demo video. Added `JUDGES.md`, `docs/LIMITATIONS.md`, a browser demo of the real interface with mock data (`npm run demo`), CI, and a manual GitHub Pages workflow. No app code changed.
+- Scanned the full git history for secrets: none found.
 
 ### 2026-12-20, Step 13: live check of step 12, deployed
 - Step 12 was deployed. Live logs: `node(id:)` is undefined too, and no curated field looks up a single work item, so `workItem()` was removed.
@@ -224,7 +229,9 @@ Still open: re-score with a fresh strict tester, UI mock scenarios for the new s
 3. **Submission checklist** (deadline Dec 22, 2026, 12:00 PT):
    - [ ] Developer console → Distribution → start sharing, copy the installation link.
    - [x] Capture live screenshots (`docs/SCREENSHOTS.md`) and enable them in the README.
-   - [ ] Record the demo (about 3 minutes, `docs/DEMO_SCRIPT.md`), upload to YouTube.
+   - [x] Record the demo (2:57).
+   - [ ] Upload it to YouTube, then enable the video block at the top of `README.md`.
+   - [ ] Make the repository public; optionally enable Pages and run the *Publish browser demo* workflow.
    - [ ] Marketplace listing: vendor account; texts and privacy/support pages are in `docs/submission/`.
    - [ ] Devpost form: text is in `docs/submission/DEVPOST.md`.
 4. **Debugging:** `forge logs -e production -n 60`. Every service logs structured JSON (`{"at":"analysis.done",...}`).
@@ -233,11 +240,12 @@ Still open: re-score with a fresh strict tester, UI mock scenarios for the new s
 ## Open items
 - [ ] **Issue events in production:** after a status change, look for `trigger.event` in `forge logs`. Until it appears, treat the label autopilot as unverified.
 - [ ] **Rovo chat** could not be opened on the test site; the agent, skill and actions are untested live.
-- [ ] **MCP:** call `check-change-impact` from an external client.
+- [x] **MCP:** `check-change-impact` and `get-eco-gate-status` called from an external client.
+- [ ] **MCP:** call the other two tools.
 - [ ] **What-If Simulator and Part Hold Lookup:** click through on the live site before recording.
 - [x] `RCA-88` is no longer read as a part number. Revisions analysed by an earlier version keep their id, so ENG-10's sign-offs should stay valid (covered by a test; check live after deploying).
 - [x] Real-world hard test (`npm run test:hard`): 61/100 before the December 20 fixes, 99.5/100 after; 10 of 12 on ECO texts not used for tuning. It runs against a simulated Jira and Confluence. Attachment search and large result sets still need a live check.
-- [x] Independent review (December 20) scored 67/100 for the hackathon and 36/100 for production use. Fixed: edits hidden by a saved profile, redlines in revision history, release after a failed search, deleted rejections, hidden ECO keys in the release error, conflicts on the new part, 7.5.3 marked met too early, material swaps rated minor, project move bypass. Fixed later that day: sign-off by someone who edited the ECO, orders opened after the analysis, more part-number formats (26 of 28 in that review's set; 15 of 20 in `test/hard/blind.json` before any tuning on it). Then: part numbers with spaces, and SOPs or other controlled documents changed after the analysis (`src/services/documentWatch.js`). All three text sets have now been tuned on, so a fair score needs new texts. Neither has run on the live site yet.
+- [x] Independent review (December 20) scored 67/100 for the hackathon and 36/100 for production use. Fixed: edits hidden by a saved profile, redlines in revision history, release after a failed search, deleted rejections, hidden ECO keys in the release error, conflicts on the new part, 7.5.3 marked met too early, material swaps rated minor, project move bypass. Fixed later that day: sign-off by someone who edited the ECO, orders opened after the analysis, more part-number formats (26 of 28 in that review's set; 15 of 20 in `test/hard/blind.json` before any tuning on it). Then: part numbers with spaces, and SOPs or other controlled documents changed after the analysis (`src/services/documentWatch.js`). All three text sets have now been tuned on, so a fair score needs new texts. The document check was confirmed live on v2.8.0; spaced part numbers have not been.
 - [ ] **Teamwork Graph:** linked-page (depth-2) discovery has not returned a page live yet.
 - [ ] **v2.3.0 features:** check the new Settings cards and CSV import live.
 - [ ] **Dashboard scale:** `page.getDashboard` loads up to 500 analyses. Paginate if this becomes slow.

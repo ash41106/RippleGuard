@@ -17,6 +17,7 @@ Apps for Specialized Industries (Manufacturing & Hardware Engineering)
 - Installation link: `<installation link from the developer console>`
 - Demo video: `<YouTube link>`
 - Source: https://github.com/ash41106/RippleGuard
+- Guide for judges: https://github.com/ash41106/RippleGuard/blob/main/JUDGES.md
 
 ---
 
@@ -31,7 +32,7 @@ RippleGuard is a Forge app. It integrates Jira (issue panel, global page, workfl
 ---
 
 ## Inspiration
-"Replace battery connector BC-X200 with BC-Y350." One line in a ticket. It touches two assembly SOPs, an end-of-line test, a BOM, a 5,000-piece purchase order, a second ECO already changing the same part, and six departments that must sign off. Miss one and the line builds the wrong battery pack.
+"Replace battery connector BC-X200 with BC-Y350." One line in a ticket. It touches an assembly SOP, an end-of-line test, a connector spec, a BOM, a 5,000-piece purchase order, a second ECO already changing the same part, and six departments that must sign off. Miss one and the line builds the wrong battery pack.
 
 Design controls were the most-cited quality-system violation in 2024 FDA medical-device warning letters. Large companies buy PLM systems for this. Thousands of small and mid-size hardware teams (EV, medtech, robotics, contract manufacturers) keep their BOMs and SOPs in Confluence and their ECOs in Jira, and nothing links a change to what it affects. We built the missing link inside Atlassian.
 
@@ -48,7 +49,7 @@ RippleGuard turns every proposed part change into an explainable impact radar in
 - **Where-used tracing.** Follows the part up through sub-assemblies from BOM tables in Confluence or an imported CSV.
 - **Audit pack.** One click publishes a Confluence report with a clause matrix (ISO 9001, ISO 13485, FDA QMSR, AS9100, IATF 16949) and a SHA-256 hash-chained ledger of every ECO event.
 - **What-If Simulator.** Try a change before writing the ECO, then convert it with one click.
-- **Rovo and MCP.** An @RippleGuard Rovo agent with a reusable skill and 8 actions; The agent has not been tested in live Rovo chat, which was not available on our site. 4 read-only tools are exposed through `rovo:mcp` (two checked live from Claude Code) so an ERP or purchasing bot can ask "is this part on hold?" before buying it.
+- **Rovo and MCP.** An @RippleGuard Rovo agent with a reusable skill and 8 actions. The agent has not been tested in live Rovo chat, which was not available on our site. 4 read-only tools are exposed through `rovo:mcp` (two checked live from Claude Code) so an ERP or purchasing bot can ask "is this part on hold?" before buying it.
 
 ## How we built it
 - **Atlassian Forge**, Custom UI (React 18 + Vite) for the issue panel and the global page.
@@ -67,7 +68,7 @@ RippleGuard turns every proposed part change into an explainable impact radar in
 
 ## Accomplishments that we're proud of
 - End to end in production on a real site: analysis, approvals, the gate blocking and then passing, redlines, the audit report and a 16-event verified ledger.
-- 121 automated tests, including integration tests against an in-memory Jira, Confluence and KVS.
+- 126 automated tests, including integration tests against an in-memory Jira, Confluence and KVS.
 - Every risk point and every gate decision is explained in plain words.
 
 ## What we learned

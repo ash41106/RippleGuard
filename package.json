@@ -14,6 +14,8 @@
     "ui:install": "npm --prefix static/ui install",
     "ui:build": "npm --prefix static/ui run build",
     "build": "npm run ui:build",
+    "demo:build": "npm run ui:build && node demo/build.mjs",
+    "demo": "npm run ui:install && npm run ui:build && node demo/build.mjs --serve",
     "deploy": "npm run build && forge deploy",
     "deploy:prod": "npm run build && forge deploy -e production"
   },

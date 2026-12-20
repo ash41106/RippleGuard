@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RippleGuard: browser preview</title>
+<link rel="icon" href="icon.svg">
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;height:100vh;display:grid;grid-template-columns:320px 1fr;font:15px/1.5 'Segoe UI',system-ui,sans-serif;color:#E6EDF8;background:#0B1730}
+  aside{padding:22px 18px;overflow:auto}
+  h1{margin:0;font-size:24px;display:flex;gap:10px;align-items:center}
+  h1 img{width:30px;background:#fff;border-radius:8px;padding:3px}
+  p{margin:8px 0 14px;color:#B9C8E4}
+  .note{border:1px solid #F5CD47;color:#F8E6A0;border-radius:8px;padding:8px 10px;font-size:13px}
+  ol{list-style:none;margin:16px 0;padding:0;display:grid;gap:6px}
+  button{width:100%;text-align:left;font:inherit;color:inherit;background:#12244A;border:1px solid #27407A;border-radius:10px;padding:9px 12px;cursor:pointer}
+  button:hover{border-color:#579DFF}
+  button:focus-visible{outline:3px solid #85B8FF;outline-offset:2px}
+  button[aria-current=true]{background:#0C66E4;border-color:#85B8FF}
+  button b{display:block}
+  button span{font-size:13px;color:#C7D5EE}
+  main{display:flex;flex-direction:column;min-width:0;background:#fff}
+  #say{margin:0;padding:12px 20px;background:#E9F2FF;color:#172B4D;min-height:48px}
+  iframe{flex:1;border:0;width:100%;min-height:0}
+  @media(max-width:800px){body{display:block;height:auto}iframe{height:85vh}}
+</style>
+</head>
+<body>
+<aside>
+  <h1><img src="icon.svg" alt=""> RippleGuard</h1>
+  <p>Click through the app's real interface. No install, no Atlassian account.</p>
+  <div class="note"><b>Preview with made-up data.</b> Nothing here talks to Jira. Results are canned; the real engine runs in the Forge app.</div>
+  <ol id="steps"></ol>
+</aside>
+<main>
+  <p id="say" role="status"></p>
+  <iframe id="app" title="RippleGuard interface preview"></iframe>
+</main>
+<script>
+  const STEPS = [
+    ['See the ripple', 'What one part change touches', 'issue-panel/?mock=1&theme=light', 'Red is documents, yellow is supplier orders, blue is approvers, purple is a conflicting change. Click a node for details.'],
+    ['Why this risk score?', 'Every point has a reason', 'issue-panel/?mock=1&theme=light&tab=risk', 'The score is a sum of named factors, followed by the expected delay and its critical path.'],
+    ['Release blocked', 'Who still has to sign', 'issue-panel/?mock=1&theme=light&tab=approvals', 'In Jira, a workflow validator refuses the transition while anything on this list is open.'],
+    ['Release allowed', 'All approvals signed', 'issue-panel/?mock=1&theme=light&tab=approvals&scenario=ready', 'The same change once every required department has approved.'],
+    ['What about old stock?', 'Scrap, rework, return or use up', 'issue-panel/?mock=1&theme=light&tab=disposition', 'Advice for each place the old part is stored, including units already in the field.'],
+    ['Catch a tampered record', 'The audit ledger breaks visibly', 'issue-panel/?mock=1&theme=light&tab=compliance&scenario=tamper', 'One past event was edited. The hash chain shows where it breaks.'],
+    ['Try a change first', 'What-If Simulator', 'global-page/?mock=1&theme=light&demo=1#simulator', 'Estimate risk and delay before a change order exists.'],
+    ['All changes at once', 'Portfolio and part holds', 'global-page/?mock=1&theme=light#portfolio', 'Every change in flight, its gate, and the parts on hold.'],
+  ];
+  const app = document.getElementById('app'), say = document.getElementById('say'), list = document.getElementById('steps');
+  const show = (i) => {
+    const [, , url, text] = STEPS[i];
+    [...list.querySelectorAll('button')].forEach((b, n) => b.setAttribute('aria-current', n === i));
+    say.textContent = text;
+    // A new query each time forces a fresh load, even when only the #page differs.
+    app.src = url.replace('?', `?step=${i}&`);
+  };
+  STEPS.forEach(([title, sub], i) => {
+    const li = document.createElement('li'), b = document.createElement('button'), t = document.createElement('b'), s = document.createElement('span');
+    t.textContent = `${i + 1}. ${title}`; s.textContent = sub;
+    b.append(t, s); b.onclick = () => show(i); li.append(b); list.append(li);
+  });
+  // Links lead to a Jira site that does not exist, so explain instead of opening them.
+  app.addEventListener('load', () => {
+    app.contentWindow.open = () => { say.textContent = 'In the real app this opens the Jira issue or Confluence page.'; return null; };
+    app.contentDocument.addEventListener('click', (e) => {
+      const a = e.target.closest && e.target.closest('a[href^="http"]');
+      if (a) { e.preventDefault(); say.textContent = 'In the real app this opens the Jira issue or Confluence page.'; }
+    }, true);
+  });
+  show(0);
+</script>
+</body>
+</html>
