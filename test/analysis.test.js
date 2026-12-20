@@ -256,7 +256,8 @@ test('mapCompliance: ISO 9001 default with evidence status', () => {
   assert.deepEqual(none.map((r) => r.clause), ['6.3', '8.3.6', '8.5.6', '7.5.3']);
   assert.ok(none.every((r) => r.status === 'pending' && r.framework === 'ISO9001' && r.obligation.length > 20));
   const all = mapCompliance(base, { requalification: [] }, { analyzed: true, approvalsCreated: true, approvalsComplete: true, redlinesPosted: true, reportPublished: true });
-  assert.ok(all.every((r) => r.status === 'met'));
+  // A draft redline is not an updated document, so 7.5.3 stays pending.
+  assert.deepEqual(all.filter((r) => r.status !== 'met').map((r) => r.clause), ['7.5.3']);
   const partial = mapCompliance(base, {}, { analyzed: true });
   assert.equal(partial.find((r) => r.clause === '6.3').status, 'met');
   assert.equal(partial.find((r) => r.clause === '8.5.6').status, 'pending');
@@ -278,4 +279,22 @@ test('mapCompliance: medical, aerospace, automotive frameworks', () => {
   assert.match(rows.find((r) => r.clause === '820.10').obligation, /2 February 2026/);
   assert.match(COMPLIANCE_DISCLAIMER, /not legal or regulatory advice/);
   assert.ok(mapCompliance(undefined, undefined, undefined).length > 0);
+});
+
+test('redlines leave revision history alone and say what they do not change', async () => {
+  const { buildRedline } = await import('../src/domain/index.js');
+  const r = buildRedline({
+    storageBody: '<h2>Steps</h2><p>Seat BC-X200, cut-out 12.0 x 8.0 mm</p><h2>Revision history</h2><p>2025-09-18 Added pull test for BC-X200</p><h2>Tools</h2><p>BC-X200 crimper</p>',
+    currentPart: 'BC-X200', proposedPart: 'BC-Y350', specs: ['60A', '13.2mm'],
+  });
+  assert.equal(r.count, 2);
+  assert.doesNotMatch(r.html, /2025-09-18/);
+  assert.match(r.html, /Only the part number is changed/);
+  assert.match(r.html, /60A, 13\.2mm/);
+});
+
+test('swapping a material or chemistry is a function change; the same material twice is not', async () => {
+  const { detectFffHints } = await import('../src/domain/extract.js');
+  for (const t of ['Change o-ring OR-2215 from EPDM to NBR', 'Change 316L to 304 stainless on VLV-300', 'Cell PCK-100 LFP -> NMC']) assert.equal(detectFffHints(t).function, true, t);
+  assert.equal(detectFffHints('Change label on PCK-100 from tin box to tin tray').function, false);
 });

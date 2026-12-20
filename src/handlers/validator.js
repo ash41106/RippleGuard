@@ -58,36 +58,46 @@ async function recordGate(ecoKey, type, actorAccountId, summary, data) {
   }
 }
 
+/** The gate runs as the app: don't name another ECO to someone who may not be allowed to see it. */
+function publicWarnings(gate) {
+  const out = (gate.warnings || []).filter((w) => !w.startsWith('Conflicting ECO'));
+  if (gate.conflictCount) out.unshift(`${gate.conflictCount} other open ECO(s) also change these parts; see the RippleGuard panel.`);
+  return out;
+}
+
 function blockMessage(ecoKey, gate) {
   const lines = [`RippleGuard: ${ecoKey} cannot be released yet.`, ...gate.reasons];
-  if (gate.warnings?.length) lines.push(...gate.warnings.map((w) => `Warning: ${w}`));
+  const warnings = publicWarnings(gate);
+  if (warnings.length) lines.push(...warnings.map((w) => `Warning: ${w}`));
   return truncate(lines.join(' '), MAX_MESSAGE);
 }
 
 async function evaluate(args, dl) {
   const issueKey = normalizeIssueKey(args?.issue?.key);
   if (!issueKey) return { result: true };
-  const config = await getConfig();
+  const config = await getConfig({ retry: true });
   const status = await targetStatus(args?.transition?.to?.id);
   if (!isGatedTarget(status, config)) return { result: true };
 
-  const [issue, analysis, ecoIndex, profile] = await Promise.all([
+  const [issue, analysis, ecoIndex, profile, anchor] = await Promise.all([
     jira.getIssue('app', issueKey, jira.ISSUE_FIELDS),
     getAnalysis(issueKey),
     getEcoIndex(issueKey),
-    jira.getIssueProperty('app', issueKey, PROFILE_PROPERTY)
+    jira.getIssueProperty('app', issueKey, PROFILE_PROPERTY),
+    // Stays on the work item when it moves to another project, where its key (and stored analysis) no longer match.
+    jira.getIssueProperty('app', issueKey, LEDGER_ANCHOR_PROPERTY).catch(() => null)
   ]);
   // The approval label is only a hint, so it can't exempt an ECO: only a task RippleGuard created is exempt.
   const isApprovalTask = issue?.id ? !!(await getApprovalIndex(String(issue.id)).catch(() => null)) : false;
   if (isApprovalTask) return { result: true };
-  if (!isEco(issue, { ...config, approvalLabel: '' }) && !analysis && !ecoIndex && !profile) return { result: true };
+  if (!isEco(issue, { ...config, approvalLabel: '' }) && !analysis && !ecoIndex && !profile && !anchor) return { result: true };
 
   const gate = await evaluateGate(issueKey, {
     as: 'app',
     config,
     analysis,
     issue,
-    storedProfile: !!profile,
+    storedProfile: !!profile || !!anchor,
     recordEvents: false,
     timeoutMs: dl.budget(4000)
   });
@@ -104,7 +114,7 @@ async function evaluate(args, dl) {
           targetStatus: targetName,
           revision: gate.revision?.id || null,
           approvals: gate.approvals.filter((a) => a.current).map((a) => ({ key: a.key, signedBy: a.signedBy?.accountId || null })),
-          warnings: gate.warnings
+          warnings: publicWarnings(gate)
         });
       } else {
         await recordGate(issueKey, 'GATE_BLOCKED', actor, `Release to "${targetName}" blocked: ${truncate(gate.reasons.join(' '), 400)}`, {

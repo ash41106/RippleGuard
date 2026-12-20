@@ -88,10 +88,11 @@ export async function getStoredConfig() {
   return (await kvGet('config')) || {};
 }
 
-export async function getConfig() {
+export async function getConfig({ retry = false } = {}) {
   try {
     return mergeConfig(await getStoredConfig());
   } catch (err) {
+    if (retry) return getConfig(); // the gate: one hiccup must not swap in the default statuses
     logError('storage.getConfig', err);
     return mergeConfig({});
   }

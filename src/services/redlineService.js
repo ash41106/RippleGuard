@@ -60,7 +60,8 @@ export async function postRedlines({ issueKey, accountId = null, as = 'user', pa
       proposedPart,
       ecoKey: issueKey,
       ecoUrl: analysis.ecoUrl || '',
-      pageTitle: page.title
+      pageTitle: page.title,
+      specs: analysis.revision?.snapshot?.specs
     });
     if (!redline || !redline.count) {
       return { skip: { pageId: page.id, title: page.title, reason: `${currentPart} does not appear in the page body.` } };

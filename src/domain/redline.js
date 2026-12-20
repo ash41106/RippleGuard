@@ -2,7 +2,7 @@
  * SOP redlines: find where the current part appears in a Confluence storage-format page and render
  * old-vs-new as storage-format XHTML suitable for a footer comment.
  */
-import { escapeRegExp, escapeXml, storageToText, str, truncate } from './util.js';
+import { arr, escapeRegExp, escapeXml, storageToText, str, truncate } from './util.js';
 
 const MAX_CHANGES = 20;
 const MAX_BLOCK_CHARS = 600;
@@ -32,6 +32,18 @@ function findBlocks(html) {
     }
   }
   return out;
+}
+
+const HISTORY_HEADING = /(?:revision|change|document)\s+(?:history|log|record)|history\s+of\s+(?:changes|revisions)/i;
+
+/** [start, end) ranges of "Revision history" sections. They record the past, so they are never redlined. */
+function historyRanges(html) {
+  const heads = [...html.matchAll(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1\s*>/gi)].map((m) => ({ at: m.index, level: Number(m[1]), text: m[2].replace(/<[^>]+>/g, ' ') }));
+  return heads.flatMap((h, i) => {
+    if (!HISTORY_HEADING.test(h.text)) return [];
+    const next = heads.slice(i + 1).find((x) => x.level <= h.level);
+    return [[h.at, next ? next.at : html.length]];
+  });
 }
 
 /** Window long text around the first match. */
@@ -111,7 +123,9 @@ export function buildRedline(input) {
   if (cur && body) {
     const re = partRegex(cur);
     const seen = new Set();
+    const history = historyRanges(body);
     for (const b of findBlocks(body)) {
+      if (history.some(([s, e]) => b.start >= s && b.start < e)) continue;
       const text = storageToText(b.tag === 'tr' ? `<tr>${b.inner}</tr>` : b.inner, { blockSeparator: ' ' }).replace(/\s+/g, ' ').trim();
       re.lastIndex = 0;
       if (!text || !re.test(text)) continue;
@@ -131,6 +145,10 @@ export function buildRedline(input) {
   parts.push(
     `<p><strong>RippleGuard redline</strong> for ${ecoRef}: replace <code>${escapeXml(cur || '?')}</code> with <code>${escapeXml(replacement)}</code>${pageTitle ? ` in <em>${escapeXml(pageTitle)}</em>` : ''}.</p>`,
   );
+  if (changes.length) {
+    const specs = [...new Set(arr(i.specs).map(str).filter(Boolean))].slice(0, 12);
+    parts.push(`<p><strong>Only the part number is changed below.</strong> Check every rating, dimension, torque and tool setting by hand${specs.length ? `; the ECO states ${specs.map(escapeXml).join(', ')}` : ''}.</p>`);
+  }
   if (!proposed) parts.push('<p><em>The replacement part is not yet defined (TBD); update this document once the ECO specifies it.</em></p>');
 
   if (changes.length === 0) {

@@ -24,7 +24,8 @@ const EV = {
   analyzed: 'Impact analysis recorded in the tamper-evident ledger',
   approvalsCreated: 'Department approval sub-tasks created',
   approvalsComplete: 'All required department approvals complete',
-  redlinesPosted: 'Redlines posted on affected controlled documents',
+  redlinesPosted: 'Draft redlines posted on affected controlled documents',
+  documentsReleased: 'Revised documents released in document control (confirm by hand)',
   reportPublished: 'Audit report published to Confluence',
   faiComplete: 'First Article Inspection report recorded',
   ppapApproved: 'PPAP submission approved by customer',
@@ -44,10 +45,10 @@ function clauseRows(fw, p, c) {
       add('6.3', 'Planning of changes', 'Plan the change deliberately: consider its purpose and consequences, keep the QMS intact, and assign resources and responsibilities.', ['analyzed']);
       add('8.3.6', 'Design and development changes', 'Identify, review and control design changes, check their effect on parts and delivered products, and record who authorised them.', ['analyzed', 'approvalsComplete'], designish);
       add('8.5.6', 'Control of changes', 'Review and control production changes and keep records of the review, the people who authorised the change and any resulting actions.', ['approvalsComplete', 'reportPublished']);
-      add('7.5.3', 'Control of documented information', 'Update the affected documents under version control so that only current revisions are available at the point of use.', ['redlinesPosted']);
+      add('7.5.3', 'Control of documented information', 'Update the affected documents under version control so that only current revisions are available at the point of use.', ['redlinesPosted', 'documentsReleased']);
       break;
     case 'ISO13485':
-      add('4.2.4', 'Control of documents', 'Changes to documents are reviewed and approved by the original approving function (or a designated one) and revisions are identified.', ['redlinesPosted', 'approvalsComplete']);
+      add('4.2.4', 'Control of documents', 'Changes to documents are reviewed and approved by the original approving function (or a designated one) and revisions are identified.', ['redlinesPosted', 'approvalsComplete', 'documentsReleased']);
       add('4.2.5', 'Control of records', 'Keep the change records legible, retrievable and protected from unauthorised alteration for the required retention period.', ['analyzed', 'reportPublished']);
       add('7.3.9', 'Control of design and development changes', 'Judge the significance of the change for function, performance, safety and regulatory requirements; verify/validate as needed and approve before implementation; review the effect on parts, product in process and delivered product, and on risk management.', ['analyzed', 'approvalsComplete', ...(requal.includes('Validation') ? ['validationComplete'] : [])], designish);
       add('7.4.1', 'Purchasing process', 'Changes to purchased product or its supplier must be evaluated and agreed with the supplier before they affect the product.', ['approvalsComplete'], purchasing);

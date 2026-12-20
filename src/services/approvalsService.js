@@ -290,6 +290,16 @@ export async function evaluateGate(issueKey, opts = {}) {
   const required = revisionOk ? (analysis.departments || []).filter((d) => d.required) : [];
   const missing = required.filter((d) => !currentApprovals.some((a) => a.department === d.id));
   if (missing.length) reasons.push(`Required approvals not yet created for this revision: ${missing.map((d) => d.label).join(', ')}.`);
+  if (revisionOk && analysis.incomplete?.length) {
+    reasons.push(`The impact analysis could not search ${analysis.incomplete.join(' and ')}, so approvals may be missing. Re-run it.`);
+  }
+  // Deleting a rejected approval does not undo the rejection: whoever rejected has to approve, or the ECO has to change.
+  const present = new Set(approvals.map((a) => a.id));
+  for (const [id, rec] of loaded.index) {
+    if (present.has(id) || !rec.rejectedBy || rec.ecoKey !== ecoKey || rec.revision !== current.id || rec.superseded) continue;
+    if (currentApprovals.some((a) => a.department === rec.department && a.state === 'approved' && a.signedBy?.accountId === rec.rejectedBy)) continue;
+    reasons.push(`${departmentLabelOf(config, rec.department, rec.departmentLabel)} rejected this revision (${rec.key || id}) and that task was deleted. The same approver must sign its replacement, or the ECO must change.`);
+  }
   for (const a of currentApprovals) {
     if (a.state === 'approved') continue;
     if (a.state === 'pending') {
@@ -303,6 +313,10 @@ export async function evaluateGate(issueKey, opts = {}) {
 
   if (analysis && (analysis.capabilities?.confluence === false || (analysis.warnings || []).some((w) => /search (for open tickets )?failed|not searched/i.test(w)))) {
     warnings.push('The impact analysis ran with an incomplete search, so departments may be missing. Re-run it before relying on this gate.');
+  }
+
+  if (analysis?.hiddenDocuments) {
+    warnings.push(`${analysis.hiddenDocuments} document(s) that mention these parts were hidden from the person who ran the analysis, so a department may be missing.`);
   }
 
   const ageDays = analysis?.createdAt ? Math.floor((Date.now() - Date.parse(analysis.createdAt)) / 864e5) : 0;
@@ -384,6 +398,9 @@ export async function persistGateOutcome(ecoKey, gate, { analysis, ecoIndex, con
   try {
     for (const a of gate.approvals || []) {
       if (!a.genuine || !a.current || !a.done || !a.signedAt || !['approved', 'rejected'].includes(a.state)) continue;
+      const rec = await getApprovalIndex(a.id);
+      const rejectedBy = a.state === 'rejected' ? a.signedBy?.accountId || null : null;
+      if (rec && (rec.rejectedBy || null) !== rejectedBy) await setApprovalIndex(a.id, { ...rec, rejectedBy });
       const decisionId = `${a.id}|${a.state}|${a.signedAt}`;
       if (!(await claimDecision(ecoKey, decisionId))) continue;
       const who = a.signedBy?.displayName || a.signedBy?.accountId || 'unknown';
@@ -436,6 +453,13 @@ export function holdParts(analysis) {
 
 /* ------------------------------------------------------- create approvals */
 
+/** Everyone in the project can read the task, so document titles and other work item keys stay in the panel. */
+function publicReason(dept) {
+  const why = dept.reason || 'Required by the RippleGuard impact analysis.';
+  const short = why.replace(/ must be revised \(.*\)/s, ' must be revised').replace(/ \((?:[A-Z][A-Z0-9_]*-\d+(?:, )?)+\)/g, '');
+  return short === why ? why : `${short} The RippleGuard panel on the ECO lists them, as far as you may see them.`;
+}
+
 function approvalDescription({ dept, ecoKey, ecoUrl, ecoSummary, analysis, revision }) {
   const parts = analysis.parts || {};
   const snap = revision.snapshot || {};
@@ -452,7 +476,7 @@ function approvalDescription({ dept, ecoKey, ecoUrl, ecoSummary, analysis, revis
   if (dept.id === 'documentControl') checklist.splice(2, 0, 'Release revised SOPs / work instructions with the ECO number in the revision history.');
   return adf.doc(
     adf.p(adf.strong(`${dept.label} approval required`), ` for ${ecoKey}: ${ecoSummary || ''}`),
-    adf.p(adf.strong('Why: '), dept.reason || 'Required by the RippleGuard impact analysis.'),
+    adf.p(adf.strong('Why: '), publicReason(dept)),
     adf.p(
       adf.strong(`What you are signing (revision ${revision.number}, ${revision.id}): `),
       `${snap.currentPart || parts.current || '?'}${snap.proposedPart ? ` → ${snap.proposedPart}` : ''}; change type ${snap.changeType || '?'}; form/fit/function affected: ${fff}; ` +

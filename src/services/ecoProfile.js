@@ -1,7 +1,7 @@
 /**
  * ECO profile: stored as Jira issue entity property `rippleguard-eco`, otherwise inferred.
  */
-import { inferProfile, adfToText } from '../domain/index.js';
+import { inferProfile, adfToText, statedPartsOf } from '../domain/index.js';
 import { getIssue, getIssueProperty, setIssueProperty, ISSUE_FIELDS } from './jira.js';
 import { AppError, ErrorCodes, logError } from './http.js';
 import { cleanPart, unique } from './util.js';
@@ -119,6 +119,7 @@ export async function getProfile(as, issue, config) {
     if (!merged.description) merged.description = inferred.description;
     if (!merged.title) merged.title = inferred.title || issue.fields?.summary || issue.key;
     // Ratings are read from the live work item as well, so editing it after sign-off is noticed.
+    merged.statedParts = statedPartsOf(inferred);
     merged.specText = `${inferred.specText}\n${stored.description && stored.description !== inferred.description ? stored.description : ''}`;
     return { profile: merged, stored: true };
   } catch (err) {

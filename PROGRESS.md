@@ -237,6 +237,7 @@ Still open: re-score with a fresh strict tester, UI mock scenarios for the new s
 - [ ] **What-If Simulator and Part Hold Lookup:** click through on the live site before recording.
 - [x] `RCA-88` is no longer read as a part number. Revisions analysed by an earlier version keep their id, so ENG-10's sign-offs should stay valid (covered by a test; check live after deploying).
 - [x] Real-world hard test (`npm run test:hard`): 61/100 before the December 20 fixes, 99.5/100 after; 10 of 12 on ECO texts not used for tuning. It runs against a simulated Jira and Confluence. Attachment search and large result sets still need a live check.
+- [x] Independent review (December 20) scored 67/100 for the hackathon and 36/100 for production use. Fixed: edits hidden by a saved profile, redlines in revision history, release after a failed search, deleted rejections, hidden ECO keys in the release error, conflicts on the new part, 7.5.3 marked met too early, material swaps rated minor, project move bypass. Not fixed: sign-off by someone who edited the ECO, order or SOP changes after sign-off, several part-number formats (14 of 28 in that review's own set).
 - [ ] **Teamwork Graph:** linked-page (depth-2) discovery has not returned a page live yet.
 - [ ] **v2.3.0 features:** check the new Settings cards and CSV import live.
 - [ ] **Dashboard scale:** `page.getDashboard` loads up to 500 analyses. Paginate if this becomes slow.

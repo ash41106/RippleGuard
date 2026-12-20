@@ -419,7 +419,7 @@ async function asStoredByOlderVersion(site) {
   const key = [...site.kv.keys()].find((k) => /^analysis:ENG-1$/.test(k));
   const analysis = site.kv.get(key);
   const snapshot = { ...analysis.revision.snapshot, additionalParts: ['RCA-88'] };
-  delete snapshot.specs;
+  for (const f of ['specs', 'materials', 'effectivityValue', 'statedParts']) delete snapshot[f];
   const fingerprint = await sha256Hex(canonicalJSON(snapshot));
   const old = { ...analysis.revision, snapshot, fingerprint, id: fingerprint.slice(0, analysis.revision.id.length) };
   site.kv.set(key, { ...analysis, revision: old });
@@ -473,4 +473,77 @@ test('an old analysis is flagged at the gate without blocking', async () => {
   const g = await gate();
   assert.equal(g.state, 'ready');
   assert.match(g.warnings.join(' '), /45 days old/);
+});
+
+test('editing the part in the text voids sign-offs even when a saved profile decides what is analysed', async () => {
+  const site = await setup({ analysis: false });
+  const { getProfile, loadIssue, saveProfile } = await import('../src/services/ecoProfile.js');
+  const { getConfig } = await import('../src/services/storage.js');
+  await saveProfile('user', 'ENG-1', (await getProfile('user', await loadIssue('user', 'ENG-1'), await getConfig())).profile);
+  await runAnalysis({ issueKey: 'ENG-1', accountId: 'u-eng', mode: 'user' });
+  await createApprovals({ issueKey: 'ENG-1', accountId: 'u-eng', as: 'user' });
+  signAll(site, 'ENG-1');
+  assert.equal((await gate()).state, 'ready');
+  const f = site.issue('ENG-1').fields;
+  const swap = (v) => JSON.parse(JSON.stringify(v).replaceAll('BC-Y350', 'ZZ-999'));
+  f.summary = swap(f.summary);
+  f.description = swap(f.description);
+  const g = await gate();
+  assert.equal(g.state, 'blocked');
+  assert.ok(g.changes.some((c) => c.field === 'statedParts'));
+  const again = await runAnalysis({ issueKey: 'ENG-1', accountId: 'u-eng', mode: 'user' });
+  assert.match(again.warnings.join(' '), /saved ECO profile says/);
+});
+
+test('a failed search keeps the gate shut until the analysis is re-run', async () => {
+  const site = await setup({ analysis: false });
+  const undo = site.fail(/wiki\/rest\/api\/search/, 503);
+  await runAnalysis({ issueKey: 'ENG-1', accountId: 'u-eng', mode: 'user' });
+  undo();
+  await createApprovals({ issueKey: 'ENG-1', accountId: 'u-eng', as: 'user' });
+  signAll(site, 'ENG-1');
+  assert.match((await gate()).reasons.join(' '), /could not search Confluence/);
+  await runAnalysis({ issueKey: 'ENG-1', accountId: 'u-eng', mode: 'user' });
+  assert.doesNotMatch((await gate()).reasons.join(' '), /could not search/);
+});
+
+test('deleting a rejected approval does not undo the rejection', async () => {
+  const c = approverConfig();
+  c.departments.quality.approvers.push({ accountId: 'u-lead', displayName: 'Lee Lead' });
+  const site = await setup({ config: c, approvals: false });
+  await saveConfig(c);
+  await createApprovals({ issueKey: 'ENG-1', accountId: 'u-eng', as: 'user' });
+  const q = taskFor(site, 'quality');
+  signAll(site, 'ENG-1', { only: (a) => a !== q });
+  site.transition(q.key, 'Rejected', 'u-qa');
+  await gate();
+  site.issues.delete(q.key);
+  await createApprovals({ issueKey: 'ENG-1', accountId: 'u-eng', as: 'user' });
+  site.transition(taskFor(site, 'quality').key, 'Done', 'u-lead');
+  assert.match((await gate()).reasons.join(' '), /that task was deleted/);
+});
+
+test('the release error and approval tasks do not name items the reader may not see', async () => {
+  const site = await setup({ analysis: false });
+  site.addIssue({ key: 'SEC-1', summary: 'ECO: secret BC-X200 cost cut', labels: ['eco'], status: 'To Do' });
+  await runAnalysis({ issueKey: 'ENG-1', accountId: 'u-eng', mode: 'user' });
+  await createApprovals({ issueKey: 'ENG-1', accountId: 'u-eng', as: 'user' });
+  const { errorMessage } = await toRelease();
+  assert.doesNotMatch(errorMessage, /SEC-1/);
+  assert.match(errorMessage, /other open ECO/);
+  assert.ok(site.approvalsOf('ENG-1').every((t) => !/SOP-ASM-014/.test(JSON.stringify(t.fields.description))));
+});
+
+test('an analysed ECO stays gated after moving to another project without its label', async () => {
+  const site = await setup();
+  const i = site.issue('ENG-1');
+  const anchor = site.property('ENG-1', 'rippleguard-ledger');
+  assert.ok(anchor);
+  site.issues.delete('ENG-1');
+  i.key = 'OPS-7';
+  i.fields.labels = [];
+  i.fields.summary = 'connector swap BC-X200';
+  site.issues.set('OPS-7', i);
+  site.setProperty('OPS-7', 'rippleguard-ledger', anchor);
+  assert.equal((await productionGate({ issue: { key: 'OPS-7' }, transition: { to: { id: '10001' } } })).result, false);
 });

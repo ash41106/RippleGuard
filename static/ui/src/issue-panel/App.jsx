@@ -25,6 +25,7 @@ export default function App() {
   const [ledger, setLedger] = useState(null);
   const [ledgerLoading, setLedgerLoading] = useState(false);
   const [redlineOpen, setRedlineOpen] = useState(false);
+  const [approvalsOpen, setApprovalsOpen] = useState(false);
   const [needsRerun, setNeedsRerun] = useState(false);
 
   const load = useCallback(async (silent) => {
@@ -86,6 +87,7 @@ export default function App() {
   };
 
   const createApprovals = async () => {
+    setApprovalsOpen(false);
     setBusy('approvals');
     try {
       const res = await invoke('panel.createApprovals');
@@ -251,7 +253,7 @@ export default function App() {
             loading={busy === 'approvals'}
             disabled={!analysis || changes.length > 0 || (!!busy && busy !== 'approvals')}
             title={createTitle}
-            onClick={createApprovals}
+            onClick={() => setApprovalsOpen(true)}
           >
             Create approvals
           </Button>
@@ -331,11 +333,38 @@ export default function App() {
         ) : tab === 'risk' ? (
           <RiskTab analysis={analysis} />
         ) : tab === 'approvals' ? (
-          <ApprovalsTab analysis={analysis} approvals={approvals} gate={gate} busy={busy} onCreate={createApprovals} onRerun={runAnalysis} config={config} viewer={data.viewer} />
+          <ApprovalsTab analysis={analysis} approvals={approvals} gate={gate} busy={busy} onCreate={() => setApprovalsOpen(true)} onRerun={runAnalysis} config={config} viewer={data.viewer} />
         ) : tab === 'disposition' ? (
           <DispositionTab analysis={analysis} />
         ) : null}
       </TabPanel>
+
+      <Modal
+        open={approvalsOpen}
+        onClose={() => setApprovalsOpen(false)}
+        title="Are these the right parts?"
+        icon="users"
+        footer={
+          <>
+            <Button variant="subtle" onClick={() => { setApprovalsOpen(false); setTab('profile'); }}>
+              Correct them
+            </Button>
+            <Button variant="primary" icon="users" onClick={createApprovals}>
+              Yes, create approvals
+            </Button>
+          </>
+        }
+      >
+        <p style={{ marginBottom: 12 }}>
+          Current part <span className="rg-code">{analysis?.parts?.current || 'not set'}</span>, new part{' '}
+          <span className="rg-code">{analysis?.parts?.proposed || 'none'}</span>
+          {analysis?.profile?.additionalParts?.length ? <>, also affected <span className="rg-code">{analysis.profile.additionalParts.join(', ')}</span></> : null}.
+        </p>
+        <p>
+          {analysis?.profile?.source === 'inferred' ? 'RippleGuard read these from the work item text, which can go wrong. ' : ''}
+          Approvers sign for exactly these parts.
+        </p>
+      </Modal>
 
       <Modal
         open={redlineOpen}
@@ -356,8 +385,8 @@ export default function App() {
       >
         <p style={{ marginBottom: 12 }}>
           RippleGuard will add a <b>draft redline footer comment</b> to each page below, showing every paragraph or table row that mentions{' '}
-          <span className="rg-code">{analysis?.parts?.current || profile?.currentPart}</span> struck through, next to the proposed{' '}
-          <span className="rg-code">{analysis?.parts?.proposed || profile?.proposedPart || '—'}</span>. Page content is <b>not</b> edited; document owners review and apply the change.
+          <span className="rg-code">{analysis?.parts?.current || profile?.currentPart}</span> struck through, next to the new part number{' '}
+          <span className="rg-code">{analysis?.parts?.proposed || profile?.proposedPart || '—'}</span>. Only the part number is changed in the draft: ratings and dimensions need a manual check. Page content is <b>not</b> edited; document owners review and apply the change.
         </p>
         <ul className="rg-list" aria-label="Pages that will receive a redline comment">
           {redlineDocs.map((d) => (

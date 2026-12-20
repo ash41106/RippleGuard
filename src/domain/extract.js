@@ -17,7 +17,7 @@ export const STANDARD_PREFIXES = Object.freeze([
  * purchase orders, serial/lot numbers, ingress ratings, calendar references.
  */
 export const NON_PART_PREFIXES = Object.freeze([
-  'SOP', 'WI', 'DOC', 'RCA', 'ECO', 'ECR', 'ECN', 'DCN', 'NCR', 'CAPA', 'RFC', 'CVE', 'REV', 'PO', 'PR', 'SN', 'LOT',
+  'SOP', 'WI', 'DOC', 'DWG', 'IFU', 'RCA', 'ECO', 'ECR', 'ECN', 'DCN', 'NCR', 'CAPA', 'RFC', 'CVE', 'REV', 'PO', 'PR', 'SN', 'LOT',
   'IP', 'FY', 'CW', 'KW', 'WK', 'Q', 'PPAP', 'FAI', 'APQP', 'FMEA', 'PFMEA', 'DFMEA', 'HTTP', 'UTF',
   'SHA', 'MD', 'COVID', 'USB', 'RS', 'XP', 'CAN', 'I2C', 'SPI', 'GPIO', 'WIFI', 'BT', 'LTE', 'IEEE', 'RFID', 'NFC', 'PCIE', 'SATA', 'DDR', 'LPDDR', 'HDMI',
 ]);
@@ -210,7 +210,7 @@ function intentRules(P) {
     // "BC-X200 -> BC-Y350", "=>", "→", "⇒", "➔"
     ['replace', new RegExp(`${cur}\\s*${ARROWS}\\s*${nw}`, 'i')],
     // "BC-Y350 replaces / supersedes BC-X200"
-    ['supersede', new RegExp(`${nw}${SHORT}\\s(?:supersedes|replaces)\\s${SHORT}${cur}`, 'i')],
+    ['supersede', new RegExp(`${nw}${SHORT}\\s(?:supersedes|replaces|(?:will|shall|to)\\s+(?:supersede|replace))\\s${SHORT}${cur}`, 'i')],
     // "BC-X200 is replaced / superseded by BC-Y350"
     ['supersede', new RegExp(`${cur}${SHORT}\\s(?:is\\s+|will\\s+be\\s+|to\\s+be\\s+|shall\\s+be\\s+)?(?:replaced|superseded|substituted)\\s+(?:by|with)\\s${SHORT}${nw}`, 'i')],
     // "supersede BC-X200 by/with BC-Y350"
@@ -327,6 +327,29 @@ export function extractSpecs(text) {
   return (str(text).match(SPEC_RE) || []).slice(0, 200).map((s) => s.replace(/\s+/g, ''));
 }
 
+// ---------------------------------------------------------------- materials
+
+const MATERIAL =
+  '(?:EPDM|H?NBR|FKM|FFKM|Viton|silicone|neoprene|PTFE|Delrin|POM|PEEK|nylon|PA\\s?66|PA\\s?6|ABS|polycarbonate|polypropylene|PVC|LFP|LiFePO4|NMC|NCA|LCO|LTO|SAC\\s?305|SnPb|tin|gold|cadmium|zinc|nickel|silver|chrom(?:e|ium)|copper|brass|bronze|titanium|alumini?um|(?:3(?:03|04|16|21)L?|4(?:10|30|40)C?|17-4\\s?PH)(?:\\s+(?:stainless|SS|steel))|3(?:04|16)L|(?:stainless|carbon|mild|galvani[sz]ed)\\s+steel)';
+const MATERIAL_RE = new RegExp(`(?<![\\w-])${MATERIAL}(?![\\w-])`, 'gi');
+const MATERIAL_SWAP_RE = new RegExp(`(?<![\\w-])(${MATERIAL})(?![\\w-])[^\\n.;]{0,25}?(?:\\b(?:to|with|by)\\b|->|=>|→)[^\\n.;]{0,20}?(?<![\\w-])(${MATERIAL})(?![\\w-])`, 'gi');
+const normMaterial = (s) => s.toLowerCase().replace(/\s+/g, ' ');
+
+/**
+ * Materials, platings and chemistries named in a change, unique and sorted. Part of the change revision:
+ * "gold plating" edited to "cadmium plating" after sign-off is a different change.
+ * @param {unknown} text
+ * @returns {string[]}
+ */
+export function extractMaterials(text) {
+  return uniq((str(text).match(MATERIAL_RE) || []).map(normMaterial)).sort();
+}
+
+/** "from EPDM to NBR", "316L to 304 stainless", "LFP -> NMC". */
+function swapsMaterial(t) {
+  return [...t.matchAll(MATERIAL_SWAP_RE)].some((m) => normMaterial(m[1]) !== normMaterial(m[2]));
+}
+
 // ---------------------------------------------------------------- FFF
 
 const NEGATION_BEFORE = /(?:\bsame|\bidentical|\bunchanged|\bno\s+change\s+(?:to|in)|\bnot\s+(?:affect\w*|chang\w*)|\bwithout\s+(?:changing|affecting|any\s+change\s+(?:to|in))|\bequivalent|\bmatching|\bretain\w*|\bkeep\w*|\bno\s+impact\s+(?:on|to))[^.;\n]{0,25}$/i;
@@ -372,7 +395,8 @@ export function detectFffHints(text) {
   const dropIn = DROP_IN_RE.test(t) && !/\bnot\s+(?:a\s+)?drop[\s-]?in\b/i.test(t);
   res.form = !dropIn && hasUnnegated(t, FORM_RE);
   res.fit = !dropIn && hasUnnegated(t, FIT_RE);
-  res.function = hasUnnegated(t, FUNCTION_RE);
+  // A different material, plating or cell chemistry changes behaviour even when the text doesn't say so.
+  res.function = hasUnnegated(t, FUNCTION_RE) || swapsMaterial(t);
   return res;
 }
 

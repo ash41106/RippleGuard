@@ -3,7 +3,7 @@
  * Contract: docs/ARCHITECTURE.md sections 3 and 4.
  */
 export { DEFAULT_CONFIG, DEPARTMENT_IDS, KNOWN_FRAMEWORKS, DEFAULT_REJECTION_PATTERN, riskyRegex, mergeConfig, normaliseFramework, normalizePart } from './config.js';
-export { changeSnapshot, changeRevision, diffSnapshots, describeChanges, REVISION_FIELD_LABELS, REVISION_ID_LENGTH } from './fingerprint.js';
+export { changeSnapshot, changeRevision, statedPartsOf, diffSnapshots, describeChanges, REVISION_FIELD_LABELS, REVISION_ID_LENGTH } from './fingerprint.js';
 export { assessApproval, isRejection } from './approvalPolicy.js';
 export {
   extractParts,

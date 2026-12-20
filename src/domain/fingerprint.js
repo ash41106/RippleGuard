@@ -4,7 +4,7 @@
  * when the ECO is edited afterwards (new proposed part, FFF flags, safety flag...) the fingerprint changes
  * and earlier sign-offs no longer count. Editorial edits (wording, title, inventory counts) do not change it.
  */
-import { extractSpecs, normalizeProfile } from './extract.js';
+import { extractMaterials, extractSpecs, normalizeProfile } from './extract.js';
 import { canonicalJSON, sha256Hex } from './ledger.js';
 
 /** Human labels for the fingerprinted fields (used in "what changed" messages). */
@@ -22,6 +22,9 @@ export const REVISION_FIELD_LABELS = Object.freeze({
   regulatoryFrameworks: 'Regulatory frameworks',
   effectivity: 'Effectivity',
   specs: 'Ratings and dimensions',
+  materials: 'Materials',
+  effectivityValue: 'Effectivity point',
+  statedParts: 'Parts named in the work item',
 });
 
 /** Short id used in approval labels (`rg-rev-<id>`). */
@@ -34,6 +37,7 @@ export const REVISION_ID_LENGTH = 12;
  */
 export function changeSnapshot(profile) {
   const p = normalizeProfile(profile);
+  const text = typeof profile?.specText === 'string' ? profile.specText : `${p.title}\n${p.description}`;
   return {
     currentPart: p.currentPart,
     proposedPart: p.proposedPart,
@@ -47,8 +51,21 @@ export function changeSnapshot(profile) {
     regulated: p.regulated,
     regulatoryFrameworks: [...p.regulatoryFrameworks].sort(),
     effectivity: p.effectivity.type,
-    specs: extractSpecs(typeof profile?.specText === 'string' ? profile.specText : `${p.title}\n${p.description}`),
+    specs: extractSpecs(text),
+    materials: extractMaterials(text),
+    effectivityValue: p.effectivity.value || null,
+    // What the live text says, also when a saved profile decides what is analysed: editing either voids sign-offs.
+    statedParts: Array.isArray(profile?.statedParts) ? profile.statedParts : statedPartsOf(p),
   };
+}
+
+/** Fields added after the first release; an earlier snapshot may lack them. */
+const ADDED_FIELDS = ['specs', 'materials', 'effectivityValue', 'statedParts'];
+
+/** "BC-X200 → BC-Y350" followed by the other parts, sorted. */
+export function statedPartsOf(profile) {
+  const main = [profile.currentPart, profile.proposedPart].filter(Boolean).join(' to ');
+  return [main, ...[...(profile.additionalParts || [])].sort()].filter(Boolean);
 }
 
 /** Document numbers earlier versions wrongly read as affected parts. */
@@ -61,7 +78,7 @@ const FORMER_FALSE_PART = /^RCA-?\d+$/;
  */
 function inTermsOf(snapshot, earlier) {
   const s = { ...snapshot };
-  if (!('specs' in earlier.snapshot)) delete s.specs;
+  for (const f of ADDED_FIELDS) if (!(f in earlier.snapshot)) delete s[f];
   const was = { ...earlier.snapshot, additionalParts: (earlier.snapshot.additionalParts || []).filter((x) => !FORMER_FALSE_PART.test(x)) };
   return canonicalJSON(s) === canonicalJSON(was) ? earlier : null;
 }
@@ -96,7 +113,8 @@ export function diffSnapshots(from, to) {
   const b = to && typeof to === 'object' ? to : {};
   const out = [];
   for (const field of Object.keys(REVISION_FIELD_LABELS)) {
-    if (field === 'specs' && !('specs' in a && 'specs' in b)) continue; // not recorded by earlier versions
+    if (ADDED_FIELDS.includes(field) && !(field in a && field in b)) continue; // not recorded by earlier versions
+    if (field === 'statedParts' && out.some((c) => /part/i.test(c.field))) continue; // already said
     if (canonicalJSON(a[field] ?? null) === canonicalJSON(b[field] ?? null)) continue;
     if (field === 'specs') {
       const gone = a.specs.filter((x) => !b.specs.includes(x));

@@ -12,7 +12,7 @@
   <img alt="Teamwork Graph" src="https://img.shields.io/badge/Teamwork-Graph-E2B203?style=for-the-badge"/>
 </p>
 <p>
-  <img alt="Tests" src="https://img.shields.io/badge/tests-105%20passing-22A06B?style=flat-square"/>
+  <img alt="Tests" src="https://img.shields.io/badge/tests-117%20passing-22A06B?style=flat-square"/>
   <img alt="Node" src="https://img.shields.io/badge/node-22%2B-339933?style=flat-square&logo=node.js&logoColor=white"/>
   <img alt="React" src="https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=black"/>
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square"/>
@@ -33,16 +33,16 @@
 
 > *"Replace battery connector BC-X200 with BC-Y350."* One line in a ticket. It touches two assembly SOPs, an end-of-line test, a BOM, a 5,000-piece purchase order, a second ECO that is already changing the same part, and four departments that must sign off. **Miss one and the line builds the wrong battery pack.**
 
-- Engineering change orders consume **one third to one half of engineering capacity** (INSEAD, Loch &amp; Terwiesch).
+- In one published case study, engineering change orders consumed **one third to one half of engineering capacity** (Loch &amp; Terwiesch, 1999).
 - ECOs cost a median **10% of total new-product-development spend** (APQC, 325 companies).
 - A change caught late costs **5–10× more** than one caught in design.
 - In regulated industries an uncontrolled change is an enforcement problem. **Design controls were the most-cited quality-system violation in 2024 FDA medical-device warning letters**. Since **Feb 2, 2026**, FDA's QMSR has aligned with ISO 13485, which requires every change to be reviewed, verified and approved *before* implementation.
 
-**Who has this problem?** Thousands of small and mid-size hardware teams: EV and e-mobility, medtech, robotics, contract manufacturers. They already run BOMs and SOPs in **Confluence** and ECOs in **Jira**, without a six-figure PLM system. Today, nothing connects those dots for them.
+**Who has this problem?** Thousands of small and mid-size hardware teams: EV and e-mobility, medtech, robotics, contract manufacturers. They already run BOMs and SOPs in **Confluence** and ECOs in **Jira**, without a PLM system. In that setup nothing links the change to the documents, orders and approvals it affects. RippleGuard is for this stage, before a PLM; it does not replace one.
 
 | Existing option | Why it falls short |
 |---|---|
-| PLM connectors (Windchill, Aras, Arena) | Sync fields only, need a six-figure PLM, send data out by design |
+| PLM connectors (Windchill, Aras, Arena) | Sync fields, and need a separate PLM system to sync with |
 | QMS SaaS (Ketryx, etc.) | External SaaS, sales-led, built around risk registers rather than *change impact* |
 | Traceability apps (R4J, Xray) | No parts, BOMs, effectivity, disposition or supplier awareness |
 | JSM change management | ITIL change for IT, with no form/fit/function, where-used or disposition |
@@ -77,10 +77,10 @@ Click any node to open the Confluence page or Jira issue.
 |---|---|---|
 | 🧪 | **What-If Simulator** | Sandbox a change *before* writing an ECO. Returns a risk score (0–100), an estimated delay in days with the critical path, Class I/II and the departments involved. Nothing is created and nobody is notified. One click converts it into an official ECO. |
 | 📐 | **Change classification** | Real configuration-management semantics: **form / fit / function**, interchangeability, Class I/II, and requalification triggers (**FAI** per AS9102, **PPAP** per IATF 16949, design validation for ISO 13485/QMSR). |
-| 📊 | **Explainable risk** | No black box. Every point is a named factor with its reason: *"Not interchangeable +15"*, *"PO-44817 open for 5,000 pcs +8"*, *"ENG-50 changes the same part +8"*. |
+| 📊 | **Explainable risk** | No black box. Every point is a named factor with its reason: *"Not interchangeable +10"*, *"1 open supplier order (5,000 units) +7"*, *"Conflicting ECO +15"*. The weights are rules of thumb, not calibrated on field data. |
 | 👥 | **Approver routing** | Picks Quality, Procurement, Safety, Manufacturing, Regulatory and Document Control from the actual impact. Approvers come from your configuration, SOP owners and ticket assignees, balanced by **open workload from Teamwork Graph**. Admins can make departments mandatory per change type, and re-running an analysis never drops a requirement within a revision. |
 | ⛔ | **Hard production gate** | A Jira **workflow validator** refuses *Ready for Production* or *Done* while any RippleGuard approval is open, and names the people it is waiting on. |
-| ✍️ | **Auto-redline SOPs** | Posts a draft redline on each affected Confluence SOP, showing the exact paragraph or table row with the old spec ~~struck in red~~ and the new spec in green. Idempotent per page version. |
+| ✍️ | **Auto-redline SOPs** | Posts a draft redline on each affected Confluence SOP, showing the exact paragraph or table row with the old part number ~~struck in red~~ and the new one in green. Ratings and dimensions are listed for a manual check; revision history is left alone. Idempotent per page version. |
 | 📦 | **Disposition &amp; effectivity** | Advice per stock location (stores, WIP, finished goods, supplier, field): use-as-is, use-up, rework, scrap or return-to-vendor, plus field-retrofit warnings for safety-critical changes. |
 | 🧩 | **Where-used tracing** | Follows the changed part up through sub-assemblies, from BOM tables on Confluence pages and an imported CSV. The check for an assembly warns when it contains a held component. |
 | 🔗 | **Conflicting-change detection** | Flags any other open ECO touching the same part number. This is the costliest miss in real change boards. |
@@ -111,7 +111,7 @@ Click any node to open the Confluence page or Jira issue.
 </tr>
 </table>
 
-<sub>The screenshots come from the UI's built-in preview mode, which renders the same sample scenario the 1-click seeder creates on a real site.</sub>
+<sub>The screenshots come from the UI's built-in preview mode, which uses its own mock data, so part ratings and scores differ from the 1-click sample scenario. Live screenshots are under [Live status](#-live-status).</sub>
 
 ## ✅ Live status
 
@@ -123,10 +123,12 @@ RippleGuard **v2.3.0 is deployed to Forge production** and installed on a live J
 | Approvals | One sub-task per department; sign-offs by a second, designated approver |
 | Production gate | Move to *Done* blocked while approvals were open, then allowed once all were signed |
 | SOP redlines | 3 redlines posted to Confluence |
-| Audit report | Published to Confluence, all four clause rows **MET** |
+| Audit report | Published to Confluence, all four clause rows **MET** (since then, document control (7.5.3) stays *pending* until the revised documents are released, not just redlined) |
 | Ledger | 16 hash-chained events, chain verified, including the ECO release |
 
-Not yet verified live: the Rovo chat agent, MCP tool calls and the `rippleguard` label autopilot (see [Known limitations](#-known-limitations)).
+On 20 December 2026 the MCP server was also checked live from Claude Code: `check-change-impact` and `get-eco-gate-status` returned the right answers.
+
+Not yet verified live: the Rovo chat agent, the other two MCP tools, attachment search and the `rippleguard` label autopilot (see [Known limitations](#-known-limitations)).
 
 <table>
 <tr>
@@ -255,7 +257,8 @@ forge install -e production --site <your-site>.atlassian.net --product jira
 ## 🧪 Quality
 
 ```bash
-npm test          # 105 tests: domain engine + integration tests on an in-memory Jira/Confluence/KVS (node:test)
+npm test          # 117 tests: domain engine + integration tests on an in-memory Jira/Confluence/KVS (node:test)
+npm run test:hard # scored stress test: odd ECO texts, 300 pages, outages, gate bypass attempts (simulated site)
 npm run smoke     # end-to-end smoke of every service against a mocked Forge runtime
 npm run build     # both Custom UI bundles
 ```
@@ -263,14 +266,18 @@ npm run build     # both Custom UI bundles
 The manifest is validated with Atlassian's own `@forge/manifest` validator. Every scope has been checked against the Forge scope registry.
 
 ## ⚠️ Known limitations
-- **Rovo chat and MCP are not verified live.** The agent, skill and MCP server are declared in the manifest and pass `forge lint`, but the test site's UI offered no way to open Rovo chat.
+- **Rovo chat is not verified live.** The agent and skill are declared in the manifest and pass `forge lint`, but Rovo chat was not available on the test site. Two of the four MCP tools were checked live.
 - **Autopilot is not verified live.** Jira issue events did not appear to reach the production install. Release and reopen are therefore also recorded when the issue panel is opened, and part-hold lookups reconcile on read; the label autopilot depends on the event trigger.
 - **Part-number extraction is heuristic.** It understands formats like `BC-X200`, `1N4148`, `74HC595`, `123-456-789`, and plain numbers after "P/N", "part number", "replaced by" or "supersedes". Dates, package names (TO-220, SOT-23) and reference designators (R12, C14) are deliberately ignored; material grades and bare numbers with no context are not parsed. Always review the extracted parts in the **Profile** tab; edits are saved and bind the approvals to that revision.
 - **Where-used depends on how BOMs are written.** Confluence pages classed as BOMs need a table with a part-number column; the assembly comes from a parent or level column, an "Assembly:" line or the page title. The live search follows a few levels; import a CSV for deep structures.
 - **Document search sees what the person running the analysis sees.** Use "Always-required approvals" in Settings for departments that must never be left out.
 - **A deleted ECO may keep its hold** if Jira's delete event does not arrive; an administrator can lift it in Part Hold Lookup.
 - **Only tracked ECOs are gated.** An issue becomes an ECO by label, issue type or summary prefix; until RippleGuard has analysed it or created approvals, a transition on an issue that no longer matches those rules is not gated (failing open avoids freezing unrelated workflows). Attach the validator only to your ECO issue type's workflow.
-- **Sign-offs bind to the structured change** (parts, form/fit/function, safety, regulatory, effectivity, change type), not to every word. Editing prose without changing those facts does not reset approvals; re-run the analysis and review the Profile tab after any substantive rewrite.
+- **Sign-offs bind to the structured change** (parts, form/fit/function, safety, regulatory, effectivity, change type, and the ratings, dimensions and materials named in the text), not to every word. Editing prose without changing those facts does not reset approvals; re-run the analysis and review the Profile tab after any substantive rewrite.
+- **Independence covers the reporter and creator of the ECO.** Someone else who edited it or ran the analysis can still sign if they are a designated approver.
+- **New orders or SOP edits after sign-off don't reopen approvals.** The gate warns when the analysis is 14 days old.
+- **If app storage is down**, only the default gated statuses are enforced, because custom ones are stored there.
+- **A sign-off is a Jira status change**, not an electronic signature under FDA 21 CFR Part 11.
 - **The gate applies only to workflows where a Jira admin attached the RippleGuard validator.**
 - **The ledger is tamper-evident, not tamper-proof.** The hash chain and a KVS anchor detect edits and truncation by anyone but the app itself; the Jira anchor property is only a mirror.
 - **Separation of duties is on by default** (see Try it in 60 seconds); an admin can relax it in Settings.

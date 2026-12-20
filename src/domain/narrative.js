@@ -147,6 +147,7 @@ export function buildNarrativeMessages(analysis) {
     'Rules:',
     '- At most 120 words, 3 to 6 sentences, plain prose, no headings, no bullet points, no markdown.',
     '- Use only the facts in the JSON. Do not invent part numbers, documents, people, quantities, dates, standards or numbers.',
+    '- Do not say that a standard or regulation requires something unless the facts say exactly that.',
     '- If a fact is missing or null, leave it out; never guess.',
     '- Cover, in order: what changes and its class, the blast radius, the risk score and its main drivers, required sign-offs and schedule impact, conflicts, and the disposition.',
     '- Only entries in "conflicts" are conflicting ECOs. Open supplier orders and other tickets are not conflicts.',

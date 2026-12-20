@@ -18,7 +18,8 @@ import {
   buildGraph,
   adfToText,
   extractTextSnippets,
-  changeRevision
+  changeRevision,
+  statedPartsOf
 } from '../domain/index.js';
 import { AppError, ErrorCodes, deadline, withTimeout, mapLimit, mapLimitSettled, log, logError } from './http.js';
 import * as jira from './jira.js';
@@ -27,6 +28,7 @@ import { enrichSafe } from './teamworkGraph.js';
 import { generateNarrative, extractIntentWithLlm } from './llm.js';
 import { traceAssemblies, reachableAssemblies, bomEdgesOfPage } from './bomService.js';
 import { isEco, loadIssue, getProfile, sanitizeProfile, issueDescriptionText } from './ecoProfile.js';
+import { visiblePageIds } from './visibility.js';
 import { evaluateGate, holdParts as holdPartsOf } from './approvalsService.js';
 import { getConfig, getAnalysis, saveAnalysis, upsertHold, updateHoldsForEco, appendLedgerSafe, getLedger, getEcoIndex, updateEcoIndex, kvSet } from './storage.js';
 import { findPartSnippets, mentionsPart, pageIdFromUrl, storageToText, phrase, quote, unique, cleanPart, statusCategoryOf, truncate } from './util.js';
@@ -48,7 +50,7 @@ const SUPPLIER_SUMMARY_RE = /\bPO[-\s#]?\d+|\bsupplier\b|\bvendor\b|\bpurchase o
  * @returns {Promise<{ impacts, sources, capabilities, warnings }>}
  */
 export async function gatherImpacts(ctx) {
-  const { as, mode, accountId, cloudId, config, ecoKey = null, ecoIssueId = null, parts, siteUrl, dl } = ctx;
+  const { as, mode, accountId, cloudId, config, ecoKey = null, ecoIssueId = null, parts, proposedPart = null, siteUrl, dl } = ctx;
   const warnings = [];
   const capabilities = { confluence: true, jsm: true, teamworkGraph: false };
   const sources = { teamworkGraph: { status: 'skipped', count: 0, detail: '' }, cql: { count: 0 }, jql: { count: 0 }, jsm: { count: 0 } };
@@ -56,10 +58,14 @@ export async function gatherImpacts(ctx) {
   if (parts.length > MAX_SEARCH_PARTS) warnings.push(`Only the first ${MAX_SEARCH_PARTS} parts were searched.`);
 
   /* ---- stage 1: CQL, JQL and remote links in parallel ---- */
-  const [cqlRes, jqlRes, linkRes] = await Promise.allSettled([
+  /** Searches that failed for a reason that may pass (outage, rate limit, timeout): the gate stays shut until a re-run. */
+  const incomplete = [];
+  const [cqlRes, jqlRes, linkRes, newPartRes, appRes] = await Promise.allSettled([
     searchDocuments(as, searchParts, dl),
     searchTickets(as, searchParts, ecoKey, dl),
-    ecoKey ? withTimeout(jira.getRemoteLinks(as, ecoKey), dl.budget(5000), 'remote links') : Promise.resolve([])
+    ecoKey ? withTimeout(jira.getRemoteLinks(as, ecoKey), dl.budget(5000), 'remote links') : Promise.resolve([]),
+    proposedPart && !searchParts.includes(proposedPart) ? searchTickets(as, [proposedPart], ecoKey, dl) : Promise.resolve({ issues: [] }),
+    mode === 'user' ? pageIdsSeenByApp(searchParts, dl) : Promise.resolve(null)
   ]);
 
   let hits = [];
@@ -67,12 +73,16 @@ export async function gatherImpacts(ctx) {
     hits = cqlRes.value.hits;
     warnings.push(...cqlRes.value.warnings);
     if (cqlRes.value.unavailable) capabilities.confluence = false;
+    if (cqlRes.value.failed) incomplete.push('Confluence');
   } else {
     logError('analysis.cql', cqlRes.reason);
     if (confluence.isUnavailable(cqlRes.reason)) {
       capabilities.confluence = false;
       warnings.push('Confluence is not available on this site, so documents were not searched.');
-    } else warnings.push(`Confluence search failed: ${cqlRes.reason?.message || cqlRes.reason}`);
+    } else {
+      warnings.push(`Confluence search failed: ${cqlRes.reason?.message || cqlRes.reason}`);
+      if (mayPass(cqlRes.reason)) incomplete.push('Confluence');
+    }
   }
   sources.cql.count = hits.length;
 
@@ -83,6 +93,7 @@ export async function gatherImpacts(ctx) {
   } else {
     logError('analysis.jql', jqlRes.reason);
     warnings.push(`Jira search for open tickets failed: ${jqlRes.reason?.message || jqlRes.reason}`);
+    if (mayPass(jqlRes.reason)) incomplete.push('Jira');
   }
   sources.jql.count = rawTickets.length;
 
@@ -126,8 +137,31 @@ export async function gatherImpacts(ctx) {
   }
   let assemblies = traced.assemblies;
 
+  // Pages the app can see but this person can't: say how many, never which.
+  let hiddenDocuments = 0;
+  if (appRes.status === 'fulfilled' && appRes.value && capabilities.confluence && !incomplete.includes('Confluence')) {
+    const known = new Set([...hits, ...documents].map((d) => String(d.id)));
+    const unseen = appRes.value.filter((id) => !known.has(id));
+    if (unseen.length) {
+      const visible = await withTimeout(visiblePageIds('user', unseen), dl.budget(4000), 'hidden pages').catch(() => new Set(unseen));
+      hiddenDocuments = unseen.filter((id) => !visible.has(id)).length;
+    }
+    if (hiddenDocuments) warnings.push(`${hiddenDocuments} document(s) that mention these parts are hidden from you, so an approval they call for (such as Safety) may be missing. Ask someone with access to re-run the analysis.`);
+  } else if (appRes.status === 'rejected') logError('analysis.hiddenDocuments', appRes.reason);
+
   /* ---- tickets & conflicts ---- */
   let { tickets, conflicts } = classifyTickets(rawTickets, { config, ecoKey, parts: searchParts, siteUrl });
+  // Another ECO may be changing the new part, e.g. making it obsolete.
+  if (newPartRes.status === 'fulfilled') {
+    for (const c of classifyTickets(newPartRes.value.issues, { config, ecoKey, parts: [proposedPart], siteUrl }).conflicts) {
+      const same = conflicts.find((x) => x.key === c.key);
+      if (same) same.sharedParts = unique([...same.sharedParts, ...c.sharedParts]);
+      else conflicts.push(c);
+    }
+  } else {
+    logError('analysis.newPart', newPartRes.reason);
+    warnings.push(`Other ECOs on the new part ${proposedPart} could not be searched.`);
+  }
   sources.jsm.count = tickets.filter((t) => t.kind === 'jsm-request' || t.isServiceDesk).length;
 
   /* ---- permission filter in app mode ---- */
@@ -208,7 +242,7 @@ export async function gatherImpacts(ctx) {
   for (const d of documents) if (d.ownerAccountId && !d.ownerName) d.ownerName = names[d.ownerAccountId]?.displayName || null;
   const people = buildPeople({ documents, tickets, config, workload });
 
-  return { impacts: { documents, tickets, conflicts, people, assemblies }, sources, capabilities, warnings };
+  return { impacts: { documents, tickets, conflicts, people, assemblies }, sources, capabilities, warnings, incomplete, hiddenDocuments };
 }
 
 async function searchDocuments(as, parts, dl) {
@@ -216,6 +250,7 @@ async function searchDocuments(as, parts, dl) {
   if (!parts.length) return { hits: [], warnings, unavailable: false };
   const byId = new Map();
   let unavailable = false;
+  let failed = false;
   const results = await mapLimitSettled(parts, 3, async (part) => {
     const cql = `type = page AND (text ~ ${phrase(part)} OR title ~ ${phrase(part)}) ORDER BY lastmodified DESC`;
     const { hits, more } = await confluence.searchAll(as, cql, { max: MAX_DOCUMENTS, budget: dl.budget });
@@ -236,7 +271,10 @@ async function searchDocuments(as, parts, dl) {
         continue;
       }
       if (confluence.isUnavailable(r.error)) unavailable = true;
-      else warnings.push(`Confluence search failed for a part: ${r.error.message}`);
+      else {
+        warnings.push(`Confluence search failed for a part: ${r.error.message}`);
+        if (mayPass(r.error)) failed = true;
+      }
       continue;
     }
     if (r.value.more) warnings.push(`Only the first ${r.value.hits.length} ${r.files ? 'attached files' : 'documents'} that mention ${r.value.part} are listed; there are more.`);
@@ -252,7 +290,21 @@ async function searchDocuments(as, parts, dl) {
     }
   }
   if (unavailable) warnings.push('Confluence is not available on this site (or the app cannot access it); documents were not searched.');
-  return { hits: Array.from(byId.values()), warnings, unavailable };
+  return { hits: Array.from(byId.values()), warnings, unavailable, failed };
+}
+
+/** Is this failure worth a retry later? A 4xx (other than a timeout or rate limit) would fail the same way again. */
+function mayPass(err) {
+  const s = Number(err?.status);
+  return !(s >= 400 && s < 500) || s === 408 || s === 429;
+}
+
+/** Ids of the pages that mention any of the parts, as the app sees them. */
+async function pageIdsSeenByApp(parts, dl) {
+  if (!parts.length) return [];
+  const cql = `type = page AND (${parts.map((p) => `text ~ ${phrase(p)}`).join(' OR ')})`;
+  const { hits } = await confluence.searchAll('app', cql, { max: 100, budget: dl.budget });
+  return hits.filter((h) => !/^ECO Audit Report — /.test(String(h.title || ''))).map((h) => String(h.id));
 }
 
 async function searchTickets(as, parts, ecoKey, dl) {
@@ -421,12 +473,14 @@ function classifyTickets(issues, { config, ecoKey, parts, siteUrl }) {
       /* ignore */
     }
     let matched = parts.filter((p) => mentionsPart(text, p));
-    if (!matched.length) matched = parts.slice(0, 1);
+    // Found through a comment or custom field: worth listing as a ticket, not proof that another ECO changes the part.
+    const stated = matched.length > 0;
+    if (!stated) matched = parts.slice(0, 1);
     const status = f.status?.name || 'Unknown';
     const url = jira.issueUrl(siteUrl, i.key);
     const qtyMatch = /\b(?:qty|quantity)\s*[:=]?\s*(\d[\d,]*)|\b(\d[\d,]*)\s*(?:pcs|pieces|units)\b/i.exec(text);
     const qty = qtyMatch ? Number(String(qtyMatch[1] || qtyMatch[2]).replace(/,/g, '')) || null : null;
-    if (isEco(i, config)) {
+    if (isEco(i, config) && stated) {
       conflicts.push({ key: i.key, id: String(i.id), url, summary: f.summary || '', status, sharedParts: matched });
       continue;
     }
@@ -621,6 +675,10 @@ export async function runAnalysis({ issueKey, accountId = null, mode = 'user', c
   if (!profile.regulatoryFrameworks?.length) profile.regulatoryFrameworks = [...(config.frameworks || [])];
   if (!profile.title) profile.title = issue.fields?.summary || ecoKey;
 
+  const said = loaded.statedParts?.[0];
+  const using = statedPartsOf({ currentPart: profile.currentPart, proposedPart: profile.proposedPart })[0];
+  if (stored && said && using && said !== using) warnings.push(`The work item text names ${said}, but the saved ECO profile says ${using}. The profile was used: check which one is right.`);
+
   const parts = partsOf(profile);
   const gathered = await gatherImpacts({
     as,
@@ -631,6 +689,7 @@ export async function runAnalysis({ issueKey, accountId = null, mode = 'user', c
     ecoKey,
     ecoIssueId: issue.id,
     parts: searchPartsOf(profile),
+    proposedPart: profile.proposedPart,
     siteUrl,
     dl
   });
@@ -694,6 +753,8 @@ export async function runAnalysis({ issueKey, accountId = null, mode = 'user', c
     sources: gathered.sources,
     capabilities: gathered.capabilities,
     warnings: [...warnings, ...gathered.warnings],
+    incomplete: gathered.incomplete,
+    hiddenDocuments: gathered.hiddenDocuments,
     revision,
     restricted: null
   };
@@ -810,7 +871,7 @@ export async function simulate(input, accountId = null, { mode = 'user', cloudId
   const profile = sanitizeProfile({ ...inferred, ...overrides, title: summary, currentPart, proposedPart, description: description || inferred.description || summary }, { ecoKey: null, source: 'inferred' });
   if (!profile.regulatoryFrameworks.length) profile.regulatoryFrameworks = [...(config.frameworks || [])];
 
-  const gathered = await gatherImpacts({ as, mode, accountId, cloudId, config, ecoKey: null, ecoIssueId: null, parts: searchPartsOf(profile), siteUrl, dl });
+  const gathered = await gatherImpacts({ as, mode, accountId, cloudId, config, ecoKey: null, ecoIssueId: null, parts: searchPartsOf(profile), proposedPart: profile.proposedPart, siteUrl, dl });
   const evidence = { analyzed: true, approvalsCreated: false, approvalsComplete: false, redlinesPosted: false, reportPublished: false };
   const computed = await computeAnalysis({ profile, impacts: gathered.impacts, config, evidence });
   const analysis = {
