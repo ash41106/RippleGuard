@@ -56,7 +56,7 @@ RippleGuard turns every proposed part change into an explainable impact radar in
 - **Live platform surprises.** Development and production installs share a name in the workflow-rule picker, issue events did not always reach the app, and some Teamwork Graph curated fields were missing. Each one now degrades to a warning instead of breaking.
 
 ## Accomplishments that we're proud of
-- End to end in production on a real site: analysis, approvals, the gate blocking and then passing, redlines, the audit report and a 15-event verified ledger.
+- End to end in production on a real site: analysis, approvals, the gate blocking and then passing, redlines, the audit report and a 16-event verified ledger.
 - 105 automated tests, including integration tests against an in-memory Jira, Confluence and KVS.
 - Every risk point and every gate decision is explained in plain words.
 

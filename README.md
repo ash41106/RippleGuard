@@ -124,11 +124,10 @@ RippleGuard **v2.3.0 is deployed to Forge production** and installed on a live J
 | Production gate | Move to *Done* blocked while approvals were open, then allowed once all were signed |
 | SOP redlines | 3 redlines posted to Confluence |
 | Audit report | Published to Confluence, all four clause rows **MET** |
-| Ledger | 15 hash-chained events, chain verified, including the ECO release |
+| Ledger | 16 hash-chained events, chain verified, including the ECO release |
 
 Not yet verified live: the Rovo chat agent, MCP tool calls and the `rippleguard` label autopilot (see [Known limitations](#-known-limitations)).
 
-<!-- Live screenshots: capture them as listed in docs/SCREENSHOTS.md, then remove this comment's opening and closing lines.
 <table>
 <tr>
 <td width="50%"><img src="docs/assets/screens/live/panel-summary.png" alt="Impact analysis on a live ECO"/><p align="center"><b>Live analysis</b> with AI summary</p></td>
@@ -143,7 +142,6 @@ Not yet verified live: the Rovo chat agent, MCP tool calls and the `rippleguard`
 <td><img src="docs/assets/screens/live/ledger.png" alt="Verified ledger"/><p align="center"><b>Verified ledger</b></p></td>
 </tr>
 </table>
--->
 
 ## 🔄 How an ECO flows
 
