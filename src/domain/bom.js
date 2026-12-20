@@ -3,15 +3,15 @@
  * Confluence pages and from an imported CSV. An edge is `{ child, parent }` plus where it was read.
  */
 import { extractParts } from './extract.js';
-import { arr, str, storageToText } from './util.js';
+import { arr, str, storageToText, tidyPart, uniq } from './util.js';
 
 const MAX_EDGES_PER_PAGE = 1000;
 export const MAX_CSV_ROWS = 10000;
 
-/** Upper-case part number without spaces, or null (same rules as the profile's part fields). */
+/** Upper-case part number, or null (same rules as the profile's part fields). */
 export function bomPart(value) {
-  const p = str(value).trim().toUpperCase().replace(/\s+/g, '');
-  return p && p.length <= 40 && /^[A-Z0-9][A-Z0-9._\-/]*$/.test(p) && /\d/.test(p) ? p : null;
+  const p = tidyPart(value);
+  return p && p.length <= 40 && /^[A-Z0-9][A-Z0-9._\-/ ]*$/.test(p) && /\d/.test(p) ? p : null;
 }
 
 const cellsOf = (row) => [...row.matchAll(/<(td|th)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi)].map((m) => storageToText(m[2], { blockSeparator: ' ' }).trim());
@@ -120,6 +120,9 @@ export function parseBomCsv(text) {
   return { edges, skipped, total: data.length };
 }
 
+/** "SPB 2240" and "SPB2240" are the same part. */
+export const partKey = (part) => str(part).replace(/ /g, '');
+
 /**
  * Breadth-first where-used. Cycle-safe.
  * @param {string[]} parts changed parts
@@ -129,18 +132,19 @@ export function parseBomCsv(text) {
 export function whereUsed(parts, edges, { maxDepth = 6, max = 50 } = {}) {
   const byChild = new Map();
   for (const e of arr(edges)) {
-    if (!byChild.has(e.child)) byChild.set(e.child, []);
-    byChild.get(e.child).push(e);
+    const k = partKey(e.child);
+    if (!byChild.has(k)) byChild.set(k, []);
+    byChild.get(k).push(e);
   }
-  const seen = new Set(arr(parts).map((p) => str(p).toUpperCase()));
-  let frontier = [...seen];
+  let frontier = uniq(arr(parts).map((p) => str(p).toUpperCase()));
+  const seen = new Set(frontier.map(partKey));
   const out = [];
   for (let level = 1; level <= maxDepth && frontier.length; level++) {
     const next = [];
     for (const child of frontier) {
-      for (const { parent, child: _c, ...rest } of byChild.get(child) || []) {
-        if (seen.has(parent)) continue;
-        seen.add(parent);
+      for (const { parent, child: _c, ...rest } of byChild.get(partKey(child)) || []) {
+        if (seen.has(partKey(parent))) continue;
+        seen.add(partKey(parent));
         next.push(parent);
         out.push({ ...rest, part: parent, childPart: child, level });
         if (out.length >= max) return out;

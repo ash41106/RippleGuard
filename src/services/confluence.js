@@ -130,6 +130,13 @@ export async function getPage(as, id, { body = true, timeoutMs } = {}) {
   };
 }
 
+/** Current version of up to 250 pages in one call. @returns {Promise<Map<string, number>>} pages the caller can't read are left out */
+export async function pageVersions(as, ids, { timeoutMs } = {}) {
+  const params = new URLSearchParams({ id: ids.slice(0, 250).join(','), limit: '250' });
+  const res = await get(as, route`/wiki/api/v2/pages?${params}`, { timeoutMs });
+  return new Map((res?.results || []).filter((p) => p.version?.number).map((p) => [String(p.id), p.version.number]));
+}
+
 export async function createPage(as, { spaceId, title, parentId, storage }) {
   const body = { spaceId: String(spaceId), status: 'current', title, body: { representation: 'storage', value: storage } };
   if (parentId) body.parentId = String(parentId);

@@ -2,7 +2,7 @@
  * SOP redlines: find where the current part appears in a Confluence storage-format page and render
  * old-vs-new as storage-format XHTML suitable for a footer comment.
  */
-import { arr, escapeRegExp, escapeXml, storageToText, str, truncate } from './util.js';
+import { arr, escapeXml, partSource, storageToText, str, truncate } from './util.js';
 
 const MAX_CHANGES = 20;
 const MAX_BLOCK_CHARS = 600;
@@ -11,7 +11,7 @@ const GREEN = 'rgb(0,102,68)';
 
 /** Case-insensitive, alphanumeric-boundary regex for a part number. */
 function partRegex(part, flags = 'gi') {
-  return new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(part)}(?![A-Za-z0-9])`, flags);
+  return new RegExp(`(?<![A-Za-z0-9])${partSource(part)}(?![A-Za-z0-9])`, flags);
 }
 
 /** Find block elements (tr, p, li, h1-h6), keeping only outermost blocks. */

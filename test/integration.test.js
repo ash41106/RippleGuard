@@ -8,10 +8,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { runAnalysis } from '../src/services/analysis.js';
 import { createApprovals, evaluateGate } from '../src/services/approvalsService.js';
-import { saveConfig, appendLedger, getLedgerWithVerification, listHolds, getGateState, kvList } from '../src/services/storage.js';
+import { saveConfig, appendLedger, getLedgerWithVerification, listHolds, getGateState, kvList, updateEcoIndex } from '../src/services/storage.js';
 import { productionGate } from '../src/handlers/validator.js';
 import { issueTrigger, pipelineConsumer } from '../src/handlers/autopilot.js';
 import { checkChangeImpact, getEcoGateStatus } from '../src/handlers/actions.js';
+import { buildRedline, inferProfile, mergeConfig } from '../src/domain/index.js';
 import { uiResolver } from '../src/handlers/resolvers.js';
 
 const clone = (v) => structuredClone(v);
@@ -598,4 +599,58 @@ test('an order opened after the analysis blocks release until it is re-run; ordi
   assert.doesNotMatch(r.errorMessage, /ENG-71/);
   await runAnalysis({ issueKey: 'ENG-1', accountId: 'u-eng', mode: 'user' });
   assert.equal((await toRelease()).result, true);
+});
+
+test('an SOP revised after the analysis blocks release until it is re-run', async () => {
+  const site = await setup();
+  signAll(site, 'ENG-1');
+  assert.equal((await toRelease()).result, true);
+  site.pages.get('101').version.number += 1;
+  const r = await toRelease();
+  assert.equal(r.result, false);
+  assert.match(r.errorMessage, /1 controlled document\(s\).*changed or added after the impact analysis/);
+  assert.doesNotMatch(r.errorMessage, /SOP-ASM-014/);
+  const again = await runAnalysis({ issueKey: 'ENG-1', accountId: 'u-eng', mode: 'user' });
+  assert.ok(again.warnings.some((w) => /based on the earlier text/.test(w)));
+  assert.equal((await toRelease()).result, true);
+});
+
+test('a new SOP for the part blocks release, a meeting note does not', async () => {
+  const site = await setup();
+  signAll(site, 'ENG-1');
+  const when = new Date(Date.now() + 1000).toISOString();
+  site.addPage({ id: '150', title: 'Minutes Tuesday', storage: '<p>Talked about BC-X200</p>' });
+  site.pages.get('150').version.when = when;
+  assert.equal((await toRelease()).result, true);
+  site.addPage({ id: '151', title: 'SOP-ASM-099 Rework', storage: '<p>BC-X200</p>' });
+  site.pages.get('151').version.when = when;
+  assert.match((await toRelease()).errorMessage, /controlled document/);
+});
+
+test('an analysis from before document tracking keeps its gate open', async () => {
+  const site = await setup();
+  signAll(site, 'ENG-1');
+  await updateEcoIndex('ENG-1', () => ({ docVersions: undefined }));
+  site.pages.get('101').version.number += 1;
+  assert.equal((await toRelease()).result, true);
+});
+
+test('a part number with a space is followed from the ECO to the SOP, the order and the redline', async () => {
+  const site = await setup({ analysis: false });
+  site.addIssue({ key: 'ENG-50', summary: 'ECO: Replace V-belt SPB 2240 by XPB 2240', labels: ['eco'], status: 'In Progress', reporter: 'u-eng' });
+  site.addIssue({ key: 'ENG-51', summary: 'PO-7: 40 pcs SPB2240', labels: ['supplier-order'], status: 'To Do' });
+  site.addPage({ id: '160', title: 'SOP-MNT-001 Belt change', storage: '<p>Fit belt SPB 2240, see drawer SPB-2240.</p>' });
+  const a = await runAnalysis({ issueKey: 'ENG-50', accountId: 'u-eng', mode: 'user' });
+  assert.equal(a.parts.current, 'SPB 2240');
+  assert.equal(a.parts.proposed, 'XPB 2240');
+  assert.ok(a.impacts.documents.find((d) => d.id === '160').matches.length);
+  assert.equal(a.impacts.tickets.find((t) => t.key === 'ENG-51').kind, 'supplier-order');
+  assert.match(buildRedline({ storageBody: site.pages.get('160').body.storage.value, currentPart: 'SPB 2240', proposedPart: 'XPB 2240' }).changes[0].after, /XPB 2240, see drawer XPB 2240/);
+});
+
+test('dates, totals and other numbers with spaces are not read as parts', () => {
+  for (const summary of ['Move launch from 01 02 2026 to 05 02 2026', 'Raise life from 1 250 000 to 1 500 000 cycles', 'Change hall 1000 to hall 2000', 'Change ROHS 2011 to ROHS 2015', 'Switch supplier from ACME to GLOBEX 2000']) {
+    const p = inferProfile({ key: 'ENG-9', summary, labels: ['eco'] }, mergeConfig({}));
+    assert.deepEqual([p.currentPart, p.proposedPart, p.additionalParts], [null, null, []], summary);
+  }
 });

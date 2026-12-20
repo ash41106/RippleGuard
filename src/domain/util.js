@@ -43,6 +43,12 @@ export function uniq(values) {
 /** Escape a string for a RegExp source. */
 export const escapeRegExp = (s) => str(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+/** Upper case, single spaces, no space around a separator: "spb  2240" -> "SPB 2240", "BC - X200" -> "BC-X200". */
+export const tidyPart = (v) => str(v).trim().toUpperCase().replace(/\s+/g, ' ').replace(/ ?([._\-/#]) ?/g, '$1');
+
+/** Regex source for a part. A space in it also matches "SPB2240" and "SPB-2240", which people write for the same part. */
+export const partSource = (part) => escapeRegExp(part).replace(/ /g, '[\\s\\u00a0-]?');
+
 /**
  * Escape text for XML / XHTML (Confluence storage format) element content and attribute values.
  * Also strips characters that are illegal in XML 1.0.

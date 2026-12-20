@@ -31,9 +31,10 @@ import { isEco, loadIssue, getProfile, sanitizeProfile, issueDescriptionText } f
 import { visiblePageIds } from './visibility.js';
 import { classifyTickets } from './tickets.js';
 import { contentEditors } from './editors.js';
+import { versionsOf } from './documentWatch.js';
 import { evaluateGate, holdParts as holdPartsOf } from './approvalsService.js';
 import { getConfig, getAnalysis, saveAnalysis, upsertHold, updateHoldsForEco, appendLedgerSafe, getLedger, getEcoIndex, updateEcoIndex, kvSet } from './storage.js';
-import { findPartSnippets, mentionsPart, pageIdFromUrl, storageToText, phrase, quote, unique, cleanPart, statusCategoryOf, truncate } from './util.js';
+import { findPartSnippets, mentionsPart, pageIdFromUrl, storageToText, partClause, quote, unique, cleanPart, statusCategoryOf, truncate } from './util.js';
 
 const MAX_SEARCH_PARTS = 15;
 const MAX_DOCUMENTS = 200;
@@ -131,11 +132,14 @@ export async function gatherImpacts(ctx) {
       ownerName: null,
       lastModified: p.lastModified,
       version: p.version,
+      pageVersion: p.version,
       source: 'bom',
       depth: 2
     });
   }
   let assemblies = traced.assemblies;
+  const docVersions = versionsOf(documents);
+  for (const d of documents) delete d.pageVersion;
 
   // Pages the app can see but this person can't: say how many, never which.
   let hiddenDocuments = 0;
@@ -242,7 +246,7 @@ export async function gatherImpacts(ctx) {
   for (const d of documents) if (d.ownerAccountId && !d.ownerName) d.ownerName = names[d.ownerAccountId]?.displayName || null;
   const people = buildPeople({ documents, tickets, config, workload });
 
-  return { impacts: { documents, tickets, conflicts, people, assemblies }, sources, capabilities, warnings, incomplete, hiddenDocuments };
+  return { impacts: { documents, tickets, conflicts, people, assemblies }, sources, capabilities, warnings, incomplete, hiddenDocuments, docVersions };
 }
 
 async function searchDocuments(as, parts, dl) {
@@ -252,14 +256,14 @@ async function searchDocuments(as, parts, dl) {
   let unavailable = false;
   let failed = false;
   const results = await mapLimitSettled(parts, 3, async (part) => {
-    const cql = `type = page AND (text ~ ${phrase(part)} OR title ~ ${phrase(part)}) ORDER BY lastmodified DESC`;
+    const cql = `type = page AND (${partClause(part, ['text', 'title'])}) ORDER BY lastmodified DESC`;
     const { hits, more } = await confluence.searchAll(as, cql, { max: MAX_DOCUMENTS, budget: dl.budget });
     return { part, hits, more };
   });
   // Drawings, BOM sheets and control plans are often attached files; Confluence indexes their text.
   const files = (
     await mapLimitSettled(parts, 4, async (part) => {
-      const { hits, more } = await confluence.searchAll(as, `type = attachment AND text ~ ${phrase(part)}`, { max: 100, budget: dl.budget });
+      const { hits, more } = await confluence.searchAll(as, `type = attachment AND (${partClause(part)})`, { max: 100, budget: dl.budget });
       return { part, hits, more };
     })
   ).map((r) => ({ ...r, files: true }));
@@ -302,14 +306,14 @@ function mayPass(err) {
 /** Ids of the pages that mention any of the parts, as the app sees them. */
 async function pageIdsSeenByApp(parts, dl) {
   if (!parts.length) return [];
-  const cql = `type = page AND (${parts.map((p) => `text ~ ${phrase(p)}`).join(' OR ')})`;
+  const cql = `type = page AND (${parts.map((p) => partClause(p)).join(' OR ')})`;
   const { hits } = await confluence.searchAll('app', cql, { max: 100, budget: dl.budget });
   return hits.filter((h) => !/^ECO Audit Report — /.test(String(h.title || ''))).map((h) => String(h.id));
 }
 
 async function searchTickets(as, parts, ecoKey, dl) {
   if (!parts.length) return { issues: [], more: false };
-  const textClause = parts.map((p) => `text ~ ${phrase(p)}`).join(' OR ');
+  const textClause = parts.map((p) => partClause(p)).join(' OR ');
   const jql = `(${textClause}) AND statusCategory != Done${ecoKey ? ` AND key != ${ecoKey}` : ''} ORDER BY updated DESC`;
   const issues = await withTimeout(
     jira.searchJql(as, jql, {
@@ -360,6 +364,7 @@ async function buildDocuments(as, { hits, linkedDocs, parts, capabilities, dl, w
     ownerName: null,
     lastModified: h.lastModified,
     version: h.version,
+    pageVersion: h.attachment ? null : h.version, // a file's own version says nothing about its page
     source: 'cql',
     depth: 1,
     _excerpt: h.excerpt,
@@ -413,6 +418,7 @@ async function buildDocuments(as, { hits, linkedDocs, parts, capabilities, dl, w
       d.url = p.url || d.url;
       d.spaceId = p.spaceId;
       d.version = p.version ?? d.version;
+      d.pageVersion = p.version ?? null;
       d.lastModified = p.lastModified || d.lastModified;
       d.ownerAccountId = p.ownerId || p.authorId || d.ownerAccountId;
       d.matches = parts.flatMap((part) => safeSnippets(p.storage, part));
@@ -644,6 +650,12 @@ export async function runAnalysis({ issueKey, accountId = null, mode = 'user', c
     dl
   });
 
+  const before = ecoIndex?.docVersions || {};
+  const revised = Object.entries(gathered.docVersions).filter(([id, v]) => before[id] && before[id] !== v).length;
+  if (revised && prior?.revision?.id === revision.id) {
+    warnings.push(`${revised} controlled document(s) changed since the previous analysis. Sign-offs given before that were based on the earlier text: ask the signers to check it.`);
+  }
+
   const types = new Set(ledger.map((e) => e.type));
   let approvalGate = null;
   const evidence = async ({ departments }) => {
@@ -718,7 +730,7 @@ export async function runAnalysis({ issueKey, accountId = null, mode = 'user', c
   await finish(analysis, config, dl);
 
   const persisted = await saveAnalysis(analysis);
-  await persistHolds({ analysis, issue, prior, ecoIndex, history, gate: approvalGate });
+  await persistHolds({ analysis, issue, prior, ecoIndex, history, gate: approvalGate, docVersions: gathered.docVersions });
   await appendLedgerSafe(ecoKey, {
     type: 'ECO_ANALYZED',
     actorAccountId: accountId,
@@ -745,7 +757,7 @@ export async function runAnalysis({ issueKey, accountId = null, mode = 'user', c
 }
 
 /** Write the part holds and the small ECO index the trigger reads. Released (Done) ECOs hold nothing. */
-async function persistHolds({ analysis, issue, prior, ecoIndex, history, gate }) {
+async function persistHolds({ analysis, issue, prior, ecoIndex, history, gate, docVersions }) {
   const { ecoKey, parts, revision } = analysis;
   const statusCat = statusCategoryOf(issue.fields?.status);
   const active = statusCat !== 'done';
@@ -784,6 +796,7 @@ async function persistHolds({ analysis, issue, prior, ecoIndex, history, gate })
     await updateEcoIndex(ecoKey, (prev) => ({
       requiredByRevision: Object.fromEntries([...Object.entries(prev.requiredByRevision || {}).filter(([id]) => id !== revision.id), [revision.id, required.map((d) => d.id)]].slice(-10)),
       ecoId: String(issue.id),
+      docVersions,
       parts: held,
       revisionId: revision.id,
       revisionNumber: revision.number,

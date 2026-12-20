@@ -12,7 +12,7 @@
  *   the approval policy (human, independent of the ECO author, assignee or configured approver).
  */
 import { adf, assessApproval, changeRevision, diffSnapshots, describeChanges } from '../domain/index.js';
-import { AppError, ErrorCodes, ProductError, mapLimit, mapLimitSettled, log, logError } from './http.js';
+import { AppError, ErrorCodes, ProductError, mapLimit, mapLimitSettled, withTimeout, log, logError } from './http.js';
 import * as jira from './jira.js';
 import { isEco, getProfile } from './ecoProfile.js';
 import {
@@ -32,7 +32,8 @@ import {
 } from './storage.js';
 import { classifyTickets, TICKET_FIELDS } from './tickets.js';
 import { contentEditors } from './editors.js';
-import { phrase, quote, statusCategoryOf, unique, truncate } from './util.js';
+import { changedSince } from './documentWatch.js';
+import { partClause, quote, statusCategoryOf, unique, truncate } from './util.js';
 
 const DEPT_LABEL_PREFIX = 'rg-dept-';
 const REV_LABEL_PREFIX = 'rg-rev-';
@@ -202,7 +203,7 @@ async function openedSince(analysis, ecoKey, config, timeoutMs) {
   const parts = holdParts(analysis).slice(0, 15);
   if (!parts.length || !Number.isFinite(since)) return 0;
   const minutes = Math.max(1, Math.ceil((Date.now() - since) / 60000) + 1);
-  const jql = `(${parts.map((p) => `text ~ ${phrase(p)}`).join(' OR ')}) AND statusCategory != Done AND key != ${ecoKey} AND created >= "-${minutes}m"`;
+  const jql = `(${parts.map((p) => partClause(p)).join(' OR ')}) AND statusCategory != Done AND key != ${ecoKey} AND created >= "-${minutes}m"`;
   const found = await jira.searchJql('app', jql, { fields: [...TICKET_FIELDS, 'created'], max: 50, timeoutMs });
   const known = new Set([...(analysis.impacts?.tickets || []), ...(analysis.impacts?.conflicts || [])].map((t) => t.key));
   const fresh = found.filter((i) => !known.has(i.key) && Date.parse(i.fields?.created) > since);
@@ -325,12 +326,21 @@ export async function evaluateGate(issueKey, opts = {}) {
   }
   if (editorsUnknown) reasons.push('RippleGuard could not check who edited this ECO, so it cannot confirm the sign-offs are independent. Try again.');
   if (revisionOk && opts.checkNew !== false && statusCategoryOf(issue?.fields?.status) !== 'done') {
-    try {
-      const added = await openedSince(analysis, ecoKey, config, opts.timeoutMs);
-      if (added) reasons.push(`${added} new order(s), request(s) or ECO(s) for these parts were opened after the impact analysis. Re-run it so they are reviewed before release.`);
-    } catch (err) {
-      logError('gate.newItems', err, { ecoKey });
+    const limit = opts.timeoutMs || 6000;
+    const [added, docs] = await Promise.allSettled([
+      openedSince(analysis, ecoKey, config, opts.timeoutMs),
+      withTimeout(changedSince(analysis, ecoIndex?.docVersions, holdParts(analysis).slice(0, 15), { timeoutMs: limit }), limit, 'document versions')
+    ]);
+    if (added.status === 'rejected') {
+      logError('gate.newItems', added.reason, { ecoKey });
       warnings.push('RippleGuard could not check for orders opened since the impact analysis.');
+    } else if (added.value) reasons.push(`${added.value} new order(s), request(s) or ECO(s) for these parts were opened after the impact analysis. Re-run it so they are reviewed before release.`);
+    if (docs.status === 'rejected') {
+      logError('gate.documents', docs.reason, { ecoKey });
+      warnings.push('RippleGuard could not check whether SOPs or other controlled documents changed since the impact analysis.');
+    } else {
+      if (docs.value.changed) reasons.push(`${docs.value.changed} controlled document(s) for these parts, such as an SOP or BOM, were changed or added after the impact analysis. Re-run it so the current text is reviewed before release.`);
+      if (docs.value.unchecked) warnings.push(`${docs.value.unchecked} controlled document(s) could not be re-checked for changes since the impact analysis.`);
     }
   }
   // Deleting a rejected approval does not undo the rejection: whoever rejected has to approve, or the ECO has to change.

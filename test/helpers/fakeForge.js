@@ -353,7 +353,7 @@ export class FakeSite {
       if (ids) pages = pages.filter((p) => ids[1].split(',').map((x) => x.trim().replace(/"/g, '')).includes(p.id));
       return response(200, {
         _links: { base: `${SITE}/wiki` },
-        results: pages.map((p) => ({ content: { id: p.id, type: 'page', title: p.title, space: { key: 'MFG', name: 'Manufacturing' }, version: { number: p.version.number, when: '2026-11-01' }, _links: { webui: p._links.webui } }, excerpt: p.body.storage.value.replace(/<[^>]+>/g, ' ') }))
+        results: pages.map((p) => ({ content: { id: p.id, type: 'page', title: p.title, space: { key: 'MFG', name: 'Manufacturing' }, version: { number: p.version.number, when: p.version.when || '2026-11-01' }, _links: { webui: p._links.webui } }, excerpt: p.body.storage.value.replace(/<[^>]+>/g, ' ') }))
       });
     }
     if ((m = path.match(/^\/wiki\/api\/v2\/pages\/(\d+)$/))) {
@@ -363,6 +363,10 @@ export class FakeSite {
     if (path === '/wiki/api/v2/footer-comments') {
       this.comments.push({ pageId: body.pageId, body });
       return response(200, { id: String(500 + this.comments.length), version: { number: 1 } });
+    }
+    if (path === '/wiki/api/v2/pages' && method === 'GET') {
+      const ids = (new URLSearchParams(query).get('id') || '').split(',');
+      return response(200, { results: ids.filter((id) => this.pages.has(id) && readable(id)).map((id) => clone(this.pages.get(id))) });
     }
     if (path === '/wiki/api/v2/pages' && method === 'POST') {
       const id = String(900 + this.pages.size);

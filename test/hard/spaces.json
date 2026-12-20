@@ -1,0 +1,22 @@
+[
+{"t":"Change belt SPZ 1250 to XPZ 1250\nBlower B-12, longer life.","c":"SPZ 1250","p":"XPZ 1250"},
+{"t":"Seal kit obsolete\nReplace seal kit 1 987 432 091 with 1 987 432 097.","c":"1 987 432 091","p":"1 987 432 097"},
+{"t":"Oil filter update\nCurrent part: A 000 180 26 09\nProposed part: A 000 180 30 09","c":"A 000 180 26 09","p":"A 000 180 30 09"},
+{"t":"Gasket change 06E 103 801 J -> 06E 103 801 K","c":"06E 103 801 J","p":"06E 103 801 K"},
+{"t":"Bearing SKF 6205 superseded by SKF 6305\nNoise complaints from the field.","c":"SKF 6205","p":"SKF 6305"},
+{"t":"Relay swap: old part RXM 4AB2BD, new part RXM 4AB2P7","c":"RXM 4AB2BD","p":"RXM 4AB2P7"},
+{"t":"Substitute XPA 1600 for SPA 1600 on the packaging line","c":"SPA 1600","p":"XPA 1600"},
+{"t":"Glue change\nReplace Loctite LOC 243 with LOC 2400. Torque stays at 12 Nm.","c":"LOC 243","p":"LOC 2400"},
+{"t":"Replace P/N HTD 5600 by HTD 5700; see SOP 1200 and ISO 9001","c":"HTD 5600","p":"HTD 5700"},
+{"t":"Fuse NH 1250 => NH 1600","c":"NH 1250","p":"NH 1600"},
+{"t":"Raise endurance test from 1 000 000 to 2 000 000 cycles for BC-X200","c":"BC-X200","p":null},
+{"t":"Move pilot run from JAN 2026 to MAR 2026","c":null,"p":null},
+{"t":"Change certificate from ISO 9001 to ISO 13485","c":null,"p":null},
+{"t":"Replace BC-X200 with BC-Y350\nRaise limit from MAX 4000 to MAX 6000.","c":"BC-X200","p":"BC-Y350"},
+{"t":"CHANGE SPEED FROM RPM 1500 TO RPM 3000","c":null,"p":null},
+{"t":"Update work instruction from REV 100 to REV 110","c":null,"p":null},
+{"t":"Move the line from HALL 100 to HALL 200","c":null,"p":null},
+{"t":"Budget changes from USD 4000 to USD 5500","c":null,"p":null},
+{"t":"Increase batch from 10 000 to 20 000 pieces","c":null,"p":null},
+{"t":"Replace cable LAPP 1119304 with LAPP 1119305","c":"LAPP 1119304","p":"LAPP 1119305"}
+]

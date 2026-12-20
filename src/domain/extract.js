@@ -105,7 +105,7 @@ const FASTENER_TOKEN = new RegExp(`^${FASTENER}$`, 'i');
  * 12401610E4#2A, 0734.319.812, 11-0442-B. Kept out of DEFAULT_CONFIG because a site's saved settings hold a copy of that pattern.
  */
 const MORE_FORMATS =
-  '\\b(?:\\d{5}-\\d{4,5}|\\d[A-Z]{2}\\d{4}-\\d[A-Z]{2}\\d{2}-\\d[A-Z]{2}\\d|\\d{2,3}[A-Z]\\d{4,6}-\\d{1,4}|[A-Z]\\d{4,6}\\/\\d{1,2}-\\d{1,4}|[A-Z]{2,4}\\d{3,5}[A-Z0-9]*(?:-\\d(?:\\.\\d)?)?#[A-Z]{2,6}|\\d{6,10}[A-Z]\\d(?:#\\d?[A-Z]{1,2})?|\\d{4}\\.\\d{3}\\.\\d{3}|\\d{2,4}-\\d{3,5}-[A-Z]{1,2}|\\d{4,6}-[A-Z]\\d{1,3}|\\d{4,6}-\\d{2,3}[A-Z]\\d{1,4}|\\d[A-Z]\\d(?:-\\d{3}){2}(?:-[A-Z]{1,2})?|\\d{4,5}-\\d?[A-Z]{1,3}\\d?\\/[A-Z]\\d{1,2}|FW-\\d+(?:\\.\\d+){1,3})(?![A-Za-z0-9_]|[-.][A-Z0-9])';
+  '\\b(?:\\d{2}[A-Z](?:-\\d{3}){2}(?:-[A-Z]{1,2})?|\\d{6,10}-\\d{4}[A-Z]{2}|\\d{5}-\\d{4,5}|\\d[A-Z]{2}\\d{4}-\\d[A-Z]{2}\\d{2}-\\d[A-Z]{2}\\d|\\d{2,3}[A-Z]\\d{4,6}-\\d{1,4}|[A-Z]\\d{4,6}\\/\\d{1,2}-\\d{1,4}|[A-Z]{2,4}\\d{3,5}[A-Z0-9]*(?:-\\d(?:\\.\\d)?)?#[A-Z]{2,6}|\\d{6,10}[A-Z]\\d(?:#\\d?[A-Z]{1,2})?|\\d{4}\\.\\d{3}\\.\\d{3}|\\d{2,4}-\\d{3,5}-[A-Z]{1,2}|\\d{4,6}-[A-Z]\\d{1,3}|\\d{4,6}-\\d{2,3}[A-Z]\\d{1,4}|\\d[A-Z]\\d(?:-\\d{3}){2}(?:-[A-Z]{1,2})?|\\d{4,5}-\\d?[A-Z]{1,3}\\d?\\/[A-Z]\\d{1,2}|FW-\\d+(?:\\.\\d+){1,3})(?![A-Za-z0-9_]|[-.][A-Z0-9])';
 const withFasteners = (source) => (source === DEFAULT_CONFIG.partNumberPattern ? `(?:${FASTENER}|${MORE_FORMATS}|${source})` : source);
 
 function tokenPrefix(token) {
@@ -148,6 +148,42 @@ function isExcludedToken(token, excluded) {
   return false;
 }
 
+// Part numbers written with spaces: "SPB 2240", "0 986 494 123", "A 000 180 26 09", "06E 103 801 J".
+// Two words and a number look like this everywhere ("HALL 100"), so they are only read where a change names both sides.
+const JOIN = '\uE000';
+const JOINED = `[A-Z0-9]+(?:${JOIN}[A-Z0-9]+)+`;
+const SPACED_CODE = '[A-Z]{2,5} (?=[A-Z]*\\d)[A-Z0-9]{3,10}';
+const SPACED_DIGITS = '(?:[A-Z] )?\\d{1,4}[A-Z]?(?: \\d{2,4}){1,5}(?: [A-Z]{1,2})?';
+const SPACED = `(?<![\\w.,/+-])(?:${SPACED_CODE}|${SPACED_DIGITS})(?![\\w]|[-.,/]\\w)`;
+/** Words that stand before a number without being part of a part number. */
+const COUNTED = new Set(('JAN FEB MAR APR MAY JUN JUL AUG SEP SEPT OCT NOV DEC MAX MIN RPM RAL USD EUR INR GBP JPY CNY CHF HALL LINE CELL ROOM BAY DOCK GATE SITE PLANT AREA ZONE SHIFT ' +
+  'SIZE TYPE CLASS GRADE LEVEL STEP STAGE PHASE PAGE NOTE ITEM PART TABLE SHEET MODEL YEAR WEEK DAY DATE TIME LOAD SPEED RATE COUNT TOTAL QTY FROM TO WITH BY FOR AND THE NEW OLD ' +
+  'ROHS REACH VDE VDI VDA API TLS OSHA STEEL ALLOY GRIT MESH PPM PSI HV HRC SIL ASIL TRL').split(' '));
+
+function isSpacedPart(token, excluded) {
+  const words = token.split(' ');
+  if (/^[A-Z]{2,5}$/.test(words[0])) return !COUNTED.has(words[0]) && !isExcludedToken(words.join('-'), excluded);
+  if (/^\d+$/.test(words.join(''))) {
+    const digits = words.join('').length;
+    if (/^[1-9]\d{0,2}(?: \d{3})+$/.test(token) && digits < 10) return false; // 1 250 000
+    if (/^(?:\d{1,2} \d{1,2} (?:19|20)\d\d|(?:19|20)\d\d \d{1,2} \d{1,2})$/.test(token)) return false; // 01 02 2026
+    return digits >= 7;
+  }
+  return words.length >= 3;
+}
+
+/** Join the words of spaced part numbers with a private character, so the rules below see one token. */
+function joinSpaced(text, P, excluded) {
+  if (phraseIntent(text, P, excluded)) return text; // both parts are already readable
+  const pair = phraseIntent(text, SPACED, excluded, (tok) => isSpacedPart(tok, excluded));
+  if (!pair || !pair.proposedPart) return text;
+  return [pair.currentPart, pair.proposedPart].reduce(
+    (t, token) => t.replace(new RegExp(`(?<![\\w-])${token.split(' ').join('[ -]?')}(?![\\w-])`, 'g'), token.replace(/ /g, JOIN)),
+    text
+  );
+}
+const unjoin = (token) => (token ? token.replaceAll(JOIN, ' ') : token);
+
 /**
  * Extract part numbers from text.
  * Unique, upper-case normalised, in order of first appearance. Ignores standards references
@@ -161,16 +197,22 @@ function isExcludedToken(token, excluded) {
 /** Remove lot/serial numbers and "ASTM A276"-style standard references, which are not parts. */
 function stripNonPartText(text) {
   return text
+    .replace(/(?<![\w-])M\d{1,2}[xX]\d{1,3}(?:\s+A[24]-\d{2})?(?![\w-])/g, ' ') // a screw size, not a part
     .replace(/\b(?:lot|batch|serial(?:\s*(?:no\.?|number))?|s\/n)\s*[:#]?\s*[A-Z0-9][A-Z0-9-]*/gi, ' ')
     .replace(/\b(?:conveyor|machine(?:\s+type)?|station|test\s+point|complaint|cure\s+date)\s*[:#]*\s*[A-Z0-9]+(?:-[A-Z0-9]+)*\d\b/gi, ' ')
     .replace(/\b(?:ASTM|ASME|SAE|DIN|ANSI|JIS|JESD|UL|IEC|ISO|EN)\s+[A-Z]?\d[A-Za-z0-9./-]*/g, ' ');
 }
 
 export function extractParts(text, pattern, excludeKeys = []) {
-  const t = stripNonPartText(str(text));
-  if (!t) return [];
-  const re = new RegExp(withFasteners(patternSource(pattern)), 'g');
   const excluded = buildExcludedSet(excludeKeys);
+  const P = withFasteners(patternSource(pattern));
+  const t = joinSpaced(stripNonPartText(str(text)), P, excluded);
+  if (!t) return [];
+  return tokensOf(t, P, excluded).map(unjoin);
+}
+
+function tokensOf(t, P, excluded) {
+  const re = new RegExp(`${JOINED}|${P}`, 'g');
   const out = [];
   const seen = new Set();
   let m;
@@ -219,7 +261,8 @@ function intentRules(P) {
     // "switch to BC-Y350 from BC-X200"
     ['change', new RegExp(`\\b(?:chang|switch|migrat|mov)\\w*\\s(?:over\\s+)?to\\s${SHORT}${nw}${SHORT}\\sfrom\\s${SHORT}${cur}`, 'i')],
     // "Replace O-ring 10045678 with 10045912": digits only, so both sides must be there
-    ['replace', /\b(?:replac|swap|substitut|chang)\w*\s[^\n;.]{0,40}?\b(?<cur>\d{6,10})\s+(?:with|by|for|to)\s+[^\n;.]{0,25}?\b(?<nw>\d{6,10})\b(?!\s*(?:pcs|pieces|units|ea)\b)/i],
+    ['replace', /\b(?:replac|swap|substitut|chang)\w*\s[^\n;.]{0,40}?\b(?<cur>\d{6,14})\s+(?:with|by|for|to)\s+[^\n;.]{0,25}?\b(?<nw>\d{6,14})\b(?!\s*(?:pcs|pieces|units|ea)\b)/i],
+    ['supersede', /\b(?<cur>\d{6,14})\s+(?:(?:is|was|will\s+be|to\s+be)\s+)?(?:replaced|superseded)\s+(?:by|with)\s+(?<nw>\d{6,14})\b(?!\s*(?:pcs|pieces|units|ea)\b)/i],
     // "BC-X200 -> BC-Y350", "=>", "→", "⇒", "➔"
     ['replace', new RegExp(`${cur}\\s*${ARROWS}\\s*${nw}`, 'i')],
     // "BC-Y350 replaces / supersedes BC-X200"
@@ -281,13 +324,20 @@ function namedSuccessor(t, P, current, ok) {
 }
 
 function parseIntent(text, pattern, excludeKeys) {
-  const t = stripNonPartText(str(text));
   const none = { currentPart: null, proposedPart: null, verb: null };
-  if (!t.trim()) return none;
-  const P = withFasteners(patternSource(pattern));
+  const base = withFasteners(patternSource(pattern));
   const excluded = buildExcludedSet(excludeKeys);
-  const ok = (tok) => !!tok && !isExcludedToken(tok.toUpperCase(), excluded);
+  const t = joinSpaced(stripNonPartText(str(text)), base, excluded);
+  if (!t.trim()) return none;
+  const P = `(?:${JOINED}|${base})`;
+  const found = phraseIntent(t, P, excluded) || looseIntent(t, P, excluded) || none;
+  return { ...found, currentPart: unjoin(found.currentPart), proposedPart: unjoin(found.proposedPart) };
+}
 
+const partCheck = (excluded) => (tok) => !!tok && !isExcludedToken(tok.toUpperCase(), excluded);
+
+/** A change that the text states outright: labelled fields or a phrase such as "replace X with Y". */
+function phraseIntent(t, P, excluded, ok = partCheck(excluded)) {
   // 1. labelled fields: "Current part: X" + "Proposed part: Y"
   const curLab = new RegExp(`\\b${LABELED_CUR}${LABEL_TAIL}(?<cur>${P})`, 'i').exec(t);
   const newLab = new RegExp(`\\b${LABELED_NEW}${LABEL_TAIL}(?<nw>${P})`, 'i').exec(t);
@@ -307,8 +357,13 @@ function parseIntent(text, pattern, excludeKeys) {
     }
   }
 
-  const keys = [...excluded.keys, ...[...excluded.projects].map((p) => `PROJECT:${p}`)];
-  const parts = extractParts(t, P, keys);
+  return null;
+}
+
+/** Removal, addition, or else the order in which the parts appear. */
+function looseIntent(t, P, excluded) {
+  const ok = partCheck(excluded);
+  const parts = tokensOf(t, P, excluded);
 
   // 3. removal / addition
   const rm = new RegExp(`\\b(?:remov|delet|obsolet|discontinu|eliminat|retir|phas\\w*[\\s-]?out)\\w*[ \\t]${GAP}(?<cur>${P})`, 'i').exec(t);
@@ -323,7 +378,7 @@ function parseIntent(text, pattern, excludeKeys) {
   // 4. fallback on order of appearance
   if (parts.length >= 2) return { currentPart: parts[0], proposedPart: parts[1], verb: 'change' };
   if (parts.length === 1) return { currentPart: parts[0], proposedPart: null, verb: 'modify' };
-  return none;
+  return null;
 }
 
 // ---------------------------------------------------------------- ratings and dimensions

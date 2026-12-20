@@ -1,11 +1,11 @@
 /**
  * Imported bill of materials (admin CSV) and where-used tracing across it and Confluence BOM pages.
  */
-import { bomEdgesFromPage, parseBomCsv, whereUsed, MAX_CSV_ROWS } from '../domain/index.js';
+import { bomEdgesFromPage, parseBomCsv, partKey, whereUsed, MAX_CSV_ROWS } from '../domain/index.js';
 import { AppError, ErrorCodes, mapLimitSettled, log, logError } from './http.js';
 import * as confluence from './confluence.js';
 import { kvGet, kvSet, kvDelete } from './storage.js';
-import { findPartSnippets, phrase, storageToText } from './util.js';
+import { findPartSnippets, partClause, storageToText } from './util.js';
 
 const CHUNK = 2500; // [parent, child] pairs per KVS value, well under the size limit
 const MAX_HOPS = 3;
@@ -85,7 +85,7 @@ export async function traceAssemblies(as, { parts, seedEdges, readPageIds, dl, s
     if (!frontier.length || dl.remaining() < 8000) break;
     frontier.forEach((p) => searched.add(p));
     const found = await mapLimitSettled(frontier, 2, async (part) => {
-      const cql = `type = page AND title ~ "BOM" AND text ~ ${phrase(part)}`;
+      const cql = `type = page AND title ~ "BOM" AND (${partClause(part)})`;
       const hits = await confluence.searchPages(as, cql, { limit: 10, timeoutMs: dl.budget(3000) });
       return { part, hits: hits.filter((h) => !read.has(h.id)).slice(0, PAGES_PER_PART) };
     });
@@ -97,7 +97,7 @@ export async function traceAssemblies(as, { parts, seedEdges, readPageIds, dl, s
         try {
           const page = await confluence.getPage(as, hit.id, { body: true, timeoutMs: dl.budget(3000) });
           const fresh = edgesOf(page);
-          if (!fresh.some((e) => e.child === r.value.part)) continue;
+          if (!fresh.some((e) => partKey(e.child) === partKey(r.value.part))) continue;
           edges.push(...fresh);
           pages.push({ ...page, matches: findPartSnippets(storageToText(page.storage), [r.value.part], 1) });
         } catch (err) {

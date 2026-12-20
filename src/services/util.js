@@ -1,6 +1,7 @@
 /**
  * Small, dependency-free helpers shared by the integration layer.
  */
+import { partSource, tidyPart } from '../domain/index.js';
 
 export const ISSUE_KEY_RE = /^[A-Z][A-Z0-9_]+-\d+$/;
 
@@ -20,11 +21,11 @@ export function normalizePart(part) {
     .slice(0, 120); // keep hold keys well under the 500-char KVS key limit
 }
 
-/** Clean a user-supplied part number for display/search (keeps hyphens). */
+/** Clean a user-supplied part number for display/search (keeps hyphens and single spaces). */
 export function cleanPart(part) {
   if (typeof part !== 'string') return null;
-  const p = part.trim().toUpperCase().replace(/\s+/g, '');
-  if (!p || p.length > 40 || !/^[A-Z0-9][A-Z0-9._\-/#]*$/.test(p)) return null;
+  const p = tidyPart(part);
+  if (!p || p.length > 40 || !/^[A-Z0-9][A-Z0-9._\-/# ]*$/.test(p)) return null;
   return p;
 }
 
@@ -59,6 +60,12 @@ export function escapeRegExp(s) {
 export function phrase(value) {
   const inner = String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
   return `"\\"${inner}\\""`;
+}
+
+/** JQL / CQL clause that finds a part. "SPB 2240" is also searched as "SPB2240", which the index keeps as another word. */
+export function partClause(part, fields = ['text']) {
+  const spellings = unique([part, String(part).replace(/ /g, '')]);
+  return fields.flatMap((f) => spellings.map((s) => `${f} ~ ${phrase(s)}`)).join(' OR ');
 }
 
 /** Escape a plain string literal for JQL/CQL. */
@@ -109,7 +116,7 @@ export function findPartSnippets(text, parts, perPart = 2, width = 200) {
   const lines = String(text).split('\n');
   for (const part of parts || []) {
     if (!part) continue;
-    const re = new RegExp(`(^|[^A-Z0-9])${escapeRegExp(part)}(?![A-Z0-9])`, 'i');
+    const re = new RegExp(`(^|[^A-Z0-9])${partSource(part)}(?![A-Z0-9])`, 'i');
     let count = 0;
     for (const line of lines) {
       const m = re.exec(line);
@@ -129,7 +136,7 @@ export function findPartSnippets(text, parts, perPart = 2, width = 200) {
 /** True when `text` mentions `part` as a whole token. */
 export function mentionsPart(text, part) {
   if (!text || !part) return false;
-  return new RegExp(`(^|[^A-Z0-9])${escapeRegExp(part)}(?![A-Z0-9])`, 'i').test(text);
+  return new RegExp(`(^|[^A-Z0-9])${partSource(part)}(?![A-Z0-9])`, 'i').test(text);
 }
 
 /** Extract a Confluence page id from a URL (…/pages/123/… or pageId=123). */
