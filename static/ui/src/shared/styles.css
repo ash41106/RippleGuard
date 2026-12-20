@@ -475,6 +475,8 @@ html[data-color-mode="dark"] .rg-tip { background: #DEE4EA; color: #1D2125; }
 .rg-legend-item { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 13px; border: 1px solid var(--rg-border); background: var(--rg-surface); color: var(--rg-text); font-size: 12px; font-weight: 500; cursor: pointer; }
 .rg-legend-item[aria-pressed="false"] { opacity: .5; text-decoration: line-through; }
 .rg-legend-item .rg-badge { height: 16px; min-width: 16px; font-size: 10px; }
+.rg-graph .rg-graph-legend svg, .rg-graph .rg-graph-tip svg { flex: none; width: auto; cursor: inherit; }
+.rg-legend-item { white-space: nowrap; }
 .rg-graph-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
 .rg-graph-hint { position: absolute; left: 10px; top: 8px; font-size: 11px; color: var(--rg-text-subtlest); pointer-events: none; }
 
