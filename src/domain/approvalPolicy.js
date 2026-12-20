@@ -34,6 +34,7 @@ const nameOf = (person) => str(person?.displayName) || str(person?.accountId) ||
  * @param {object} ctx
  * @param {string|null} ctx.revisionId          analysed revision id (null = unknown, revision not enforced)
  * @param {string[]} [ctx.authorIds]            ECO reporter / creator account ids
+ * @param {string[]} [ctx.editorIds]            people who edited the content of the ECO
  * @param {string[]} [ctx.departmentApproverIds] configured approvers of the approval's department
  * @param {object} [ctx.policy]                 config.approvalPolicy
  * @param {{accountId:string, displayName?:string, accountType?:string, at?:string}|null} [ctx.signer] who moved it into its done status
@@ -65,6 +66,9 @@ export function assessApproval(approval, ctx = {}) {
   }
   if (policy.independentApprover && arr(ctx.authorIds).filter(Boolean).includes(signer.accountId)) {
     return { state: 'invalid', reason: `${label} approval was signed by ${nameOf(signer)}, who raised the ECO; an independent approver must sign it.`, decision: 'approved' };
+  }
+  if (policy.independentApprover && arr(ctx.editorIds).includes(signer.accountId)) {
+    return { state: 'invalid', reason: `${label} approval was signed by ${nameOf(signer)}, who edited the content of this ECO; an independent approver must sign it.`, decision: 'approved' };
   }
   if (policy.assigneeMustSign) {
     const allowed = [str(a.assignee?.accountId), ...arr(ctx.departmentApproverIds).map(str)].filter(Boolean);

@@ -24,7 +24,7 @@ export function normalizePart(part) {
 export function cleanPart(part) {
   if (typeof part !== 'string') return null;
   const p = part.trim().toUpperCase().replace(/\s+/g, '');
-  if (!p || p.length > 40 || !/^[A-Z0-9][A-Z0-9._\-/]*$/.test(p)) return null;
+  if (!p || p.length > 40 || !/^[A-Z0-9][A-Z0-9._\-/#]*$/.test(p)) return null;
   return p;
 }
 

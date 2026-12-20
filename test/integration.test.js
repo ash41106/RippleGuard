@@ -547,3 +547,55 @@ test('an analysed ECO stays gated after moving to another project without its la
   site.setProperty('OPS-7', 'rippleguard-ledger', anchor);
   assert.equal((await productionGate({ issue: { key: 'OPS-7' }, transition: { to: { id: '10001' } } })).result, false);
 });
+
+/** Record an edit of the ECO text in its Jira changelog. */
+function edited(site, by, from, to, field = 'summary') {
+  const i = site.issue('ENG-1');
+  const item = { field, fieldId: field, from: null, fromString: from, to: null };
+  Object.defineProperty(item, 'toString', { value: to, enumerable: true });
+  site.changelogs.set(i.id, [...(site.changelogs.get(i.id) || []), { id: 'e1', author: site.person(by), created: site.now(), items: [item] }]);
+}
+
+test('an approver who edited what the ECO changes cannot sign it; a typo fix does not matter', async () => {
+  const site = await setup();
+  signAll(site, 'ENG-1');
+  edited(site, 'u-qa', 'ECO: Repalce BC-X200 with BC-Y350', 'ECO: Replace BC-X200 with BC-Y350', 'labels');
+  edited(site, 'u-qa', 'ECO: Replace BC-X200 with BC-Y350 on teh pack', 'ECO: Replace BC-X200 with BC-Y350 on the pack');
+  assert.equal((await gate()).state, 'ready');
+  edited(site, 'u-qa', 'ECO: Replace BC-X200 with BC-Y300', 'ECO: Replace BC-X200 with BC-Y350');
+  const g = await gate();
+  assert.equal(g.state, 'blocked');
+  assert.match(g.reasons.join(' '), /edited the content of this ECO/);
+});
+
+test('approvals created before the editor rule keep their terms', async () => {
+  const site = await setup();
+  for (const [k, v] of site.kv) if (k.startsWith('approvalidx:')) site.kv.set(k, { ...v, editorsExcluded: undefined });
+  signAll(site, 'ENG-1');
+  edited(site, 'u-qa', 'ECO: Replace BC-X200 with BC-Y300', 'ECO: Replace BC-X200 with BC-Y350');
+  assert.equal((await gate()).state, 'ready');
+});
+
+test('an editor is not given an approval to sign', async () => {
+  const site = await setup({ analysis: false });
+  edited(site, 'u-qa', 'ECO: Replace BC-X200 with BC-Y300', 'ECO: Replace BC-X200 with BC-Y350');
+  await runAnalysis({ issueKey: 'ENG-1', accountId: 'u-eng', mode: 'user' });
+  await createApprovals({ issueKey: 'ENG-1', accountId: 'u-eng', as: 'user' });
+  assert.ok(site.approvalsOf('ENG-1').every((t) => t.fields.assignee?.accountId !== 'u-qa'));
+});
+
+test('an order opened after the analysis blocks release until it is re-run; ordinary tasks do not', async () => {
+  const site = await setup();
+  signAll(site, 'ENG-1');
+  const later = new Date(Date.now() + 1000).toISOString();
+  site.addIssue({ key: 'ENG-70', summary: 'Photograph BC-X200 for the wiki', status: 'To Do' }).fields.created = later;
+  assert.equal((await toRelease()).result, true);
+  const po = site.addIssue({ key: 'ENG-71', summary: 'PO-999: 90,000 pcs BC-X200', labels: ['supplier-order'], status: 'To Do' });
+  po.fields.created = later;
+  const r = await toRelease();
+  assert.equal(r.result, false);
+  assert.match(r.errorMessage, /opened after the impact analysis/);
+  assert.doesNotMatch(r.errorMessage, /ENG-71/);
+  await runAnalysis({ issueKey: 'ENG-1', accountId: 'u-eng', mode: 'user' });
+  assert.equal((await toRelease()).result, true);
+});

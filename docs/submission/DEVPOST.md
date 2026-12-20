@@ -60,14 +60,14 @@ RippleGuard turns every proposed part change into an explainable impact radar in
 - **Zero egress.** No external permissions, no remotes, no third-party APIs. Everything runs on Atlassian.
 
 ## Challenges we ran into
-- **Trust in the gate.** A strict-tester loop scored early versions at 54/100. Each round we closed a way around the gate: labels alone never count, sign-offs bind to the revision, the ECO author cannot sign, rejected statuses block, and edits after sign-off make earlier approvals stale.
+- **Trust in the gate.** A strict-tester loop scored early versions at 54/100. Each round we closed a way around the gate: labels alone never count, sign-offs bind to the revision, the ECO author and anyone who edited the change cannot sign, rejected statuses block, and edits after sign-off make earlier approvals stale.
 - **No impersonation for background work.** The autopilot and validator run as the app, so every result is filtered through the initiating user's Jira and Confluence permissions and fails closed.
 - **Part numbers in the wild.** Real part numbers look like dates, lot numbers, package names and interface names. The extractor now handles formats from `1N4148` to `DIN933-M8x20` and ignores the look-alikes.
 - **Live platform surprises.** Development and production installs share a name in the workflow-rule picker, issue events did not always reach the app, and some Teamwork Graph curated fields were missing. Each one now degrades to a warning instead of breaking.
 
 ## Accomplishments that we're proud of
 - End to end in production on a real site: analysis, approvals, the gate blocking and then passing, redlines, the audit report and a 16-event verified ledger.
-- 117 automated tests, including integration tests against an in-memory Jira, Confluence and KVS.
+- 121 automated tests, including integration tests against an in-memory Jira, Confluence and KVS.
 - Every risk point and every gate decision is explained in plain words.
 
 ## What we learned

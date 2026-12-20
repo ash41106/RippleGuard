@@ -1,0 +1,22 @@
+[
+{"t":"ECN-5521: Change gasket 06E-103-801-J to 06E-103-801-K\nSupplier says better sealing.","c":"06E-103-801-J","p":"06E-103-801-K"},
+{"t":"ECO: Wheel bolt update MY25\nReplace 90105-12345 with 90105-12399 per drawing DWG-4471.","c":"90105-12345","p":"90105-12399"},
+{"t":"Swap rivets\nUse NAS1097AD4-5 in place of MS20426AD4-5 on stringer 12","c":"MS20426AD4-5","p":"NAS1097AD4-5"},
+{"t":"O-ring material\nM83248/1-210 replaced by M83248/1-212, cure date 3Q25","c":"M83248/1-210","p":"M83248/1-212"},
+{"t":"Bracket 65C27733-3 to be replaced by 65C27733-5","c":"65C27733-3","p":"65C27733-5"},
+{"t":"PLC upgrade on packing line\nOld: 6ES7214-1AG40-0XB0\nNew: 6ES7215-1AG40-0XB0","c":"6ES7214-1AG40-0XB0","p":"6ES7215-1AG40-0XB0"},
+{"t":"Getriebe: 0501.215.778 ersetzt durch 0501.215.790","c":"0501.215.778","p":"0501.215.790"},
+{"t":"USB connector\nReplace 10118194-0001LF with 10118192-0002LF","c":"10118194-0001LF","p":"10118192-0002LF"},
+{"t":"Regulator second source: LT1763CS8-3.3#PBF -> LT1962EMS8-3.3#PBF","c":"LT1763CS8-3.3#PBF","p":"LT1962EMS8-3.3#PBF"},
+{"t":"V-belt on conveyor CV-12\nChange belt SPA 1500 to XPA 1500","c":"SPA 1500","p":"XPA 1500"},
+{"t":"Catheter hub complaint CMP-0099\nReplace hub 33-1200-A with 33-1200-B","c":"33-1200-A","p":"33-1200-B"},
+{"t":"Deviation after CAPA-118\nTighten inspection of housing 200-5512-07 at test point TP4. No part change.","c":"200-5512-07","p":null},
+{"t":"Update the IFU\nCorrect the storage temperature in IFU-0021 rev C. No hardware change.","c":null,"p":null},
+{"t":"Motor change: MTR-220A is obsolete, successor MTR-220B","c":"MTR-220A","p":"MTR-220B"},
+{"t":"Pin header 61300311121 replaced with 61300411121","c":"61300311121","p":"61300411121"},
+{"t":"We will be moving from NTD5867NL to NTD5865NL for Q4 on the PCB-1180 board","c":"NTD5867NL","p":"NTD5865NL"},
+{"t":"Sensor IFM IG5401 -> IG5788 on machine HX-400","c":"IG5401","p":"IG5788"},
+{"t":"Screw swap: M6x20 A2-70 DIN933-M6x20 replaced by DIN933-M6x25","c":"DIN933-M6X20","p":"DIN933-M6X25"},
+{"t":"Switch capacitor C0603C104K5RACTU to GRM188R71H104KA93D at C14","c":"C0603C104K5RACTU","p":"GRM188R71H104KA93D"},
+{"t":"Rework work instruction for crimping\nTorque 5 Nm to 6 Nm at station ST-04.","c":null,"p":null}
+]

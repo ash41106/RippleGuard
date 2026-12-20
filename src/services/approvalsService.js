@@ -30,7 +30,9 @@ import {
   acquireLock,
   releaseLock
 } from './storage.js';
-import { quote, statusCategoryOf, unique, truncate } from './util.js';
+import { classifyTickets, TICKET_FIELDS } from './tickets.js';
+import { contentEditors } from './editors.js';
+import { phrase, quote, statusCategoryOf, unique, truncate } from './util.js';
 
 const DEPT_LABEL_PREFIX = 'rg-dept-';
 const REV_LABEL_PREFIX = 'rg-rev-';
@@ -191,6 +193,23 @@ export async function currentRevision(as, issue, config, analysed = null) {
   return changeRevision(profile, analysed);
 }
 
+/**
+ * How many supplier orders, service requests and ECOs for these parts were opened after the analysis.
+ * Searched as the app and reported as a number only, so nothing restricted is named.
+ */
+async function openedSince(analysis, ecoKey, config, timeoutMs) {
+  const since = Date.parse(analysis.createdAt);
+  const parts = holdParts(analysis).slice(0, 15);
+  if (!parts.length || !Number.isFinite(since)) return 0;
+  const minutes = Math.max(1, Math.ceil((Date.now() - since) / 60000) + 1);
+  const jql = `(${parts.map((p) => `text ~ ${phrase(p)}`).join(' OR ')}) AND statusCategory != Done AND key != ${ecoKey} AND created >= "-${minutes}m"`;
+  const found = await jira.searchJql('app', jql, { fields: [...TICKET_FIELDS, 'created'], max: 50, timeoutMs });
+  const known = new Set([...(analysis.impacts?.tickets || []), ...(analysis.impacts?.conflicts || [])].map((t) => t.key));
+  const fresh = found.filter((i) => !known.has(i.key) && Date.parse(i.fields?.created) > since);
+  const { tickets, conflicts } = classifyTickets(fresh, { config, ecoKey, parts, siteUrl: '' });
+  return tickets.filter((t) => t.kind !== 'work-item').length + conflicts.length;
+}
+
 /* ------------------------------------------------------------------- gate */
 
 const notEcoGate = () => ({ state: 'not-eco', reasons: [], warnings: [], pending: [], approvals: [], revision: null, changes: [], checks: [] });
@@ -234,6 +253,17 @@ export async function evaluateGate(issueKey, opts = {}) {
   }
 
   const authorIds = authorIdsOf(issue);
+  // Approvals created before this rule existed keep the terms they were given under.
+  let editorIds = [];
+  let editorsUnknown = false;
+  if (policy.independentApprover && completed.some((a) => loaded.index.get(a.id)?.editorsExcluded)) {
+    try {
+      editorIds = await contentEditors(issue, { config, ecoIndex, timeoutMs: opts.timeoutMs });
+    } catch (err) {
+      logError('gate.editors', err, { ecoKey });
+      editorsUnknown = true;
+    }
+  }
   const signedByOpen = new Set();
   for (const a of approvals) {
     if (!a.genuine) {
@@ -253,7 +283,7 @@ export async function evaluateGate(issueKey, opts = {}) {
     const rec = loaded.index.get(a.id);
     const created = rec && 'assignee' in rec ? { ...a, assignee: rec.assignee ? { accountId: rec.assignee, displayName: a.assignee?.accountId === rec.assignee ? a.assignee.displayName : null } : null } : a;
     const deptApprovers = approverIdsOf(config, a.department);
-    const res = assessApproval(created, { revisionId: current.id, authorIds, departmentApproverIds: deptApprovers, policy, signer });
+    const res = assessApproval(created, { revisionId: current.id, authorIds, editorIds: rec?.editorsExcluded ? editorIds : [], departmentApproverIds: deptApprovers, policy, signer });
     // With nobody designated for the department, one person may not sign off several departments.
     if (res.state === 'approved' && policy.assigneeMustSign && !created.assignee?.accountId && !deptApprovers.length) {
       if (signedByOpen.has(signer.accountId)) {
@@ -292,6 +322,16 @@ export async function evaluateGate(issueKey, opts = {}) {
   if (missing.length) reasons.push(`Required approvals not yet created for this revision: ${missing.map((d) => d.label).join(', ')}.`);
   if (revisionOk && analysis.incomplete?.length) {
     reasons.push(`The impact analysis could not search ${analysis.incomplete.join(' and ')}, so approvals may be missing. Re-run it.`);
+  }
+  if (editorsUnknown) reasons.push('RippleGuard could not check who edited this ECO, so it cannot confirm the sign-offs are independent. Try again.');
+  if (revisionOk && opts.checkNew !== false && statusCategoryOf(issue?.fields?.status) !== 'done') {
+    try {
+      const added = await openedSince(analysis, ecoKey, config, opts.timeoutMs);
+      if (added) reasons.push(`${added} new order(s), request(s) or ECO(s) for these parts were opened after the impact analysis. Re-run it so they are reviewed before release.`);
+    } catch (err) {
+      logError('gate.newItems', err, { ecoKey });
+      warnings.push('RippleGuard could not check for orders opened since the impact analysis.');
+    }
   }
   // Deleting a rejected approval does not undo the rejection: whoever rejected has to approve, or the ECO has to change.
   const present = new Set(approvals.map((a) => a.id));
@@ -527,9 +567,15 @@ export async function createApprovals({ issueKey, accountId = null, as = 'user' 
     const ecoUrl = jira.issueUrl(siteUrl, ecoKey);
     const projectKey = issue.fields?.project?.key;
     const policy = config.approvalPolicy || {};
-    const authorIds = authorIdsOf(issue);
     const warnings = [];
     const ecoIndex = await getEcoIndex(ecoKey);
+    const editors = policy.independentApprover
+      ? await contentEditors(issue, { config, ecoIndex }).catch((err) => {
+          logError('approvals.editors', err, { ecoKey });
+          return []; // the gate checks again before release
+        })
+      : [];
+    const authorIds = unique([...authorIdsOf(issue), ...editors]);
     const loaded = await loadApprovals(as, ecoKey, config, { ecoIndex });
 
     // 1. Supersede approvals RippleGuard created for other revisions of this ECO.
@@ -569,7 +615,7 @@ export async function createApprovals({ issueKey, accountId = null, as = 'user' 
       const results = await mapLimitSettled(required, 3, async (dept) => {
         let approver = dept.approver?.accountId ? dept.approver : null;
         if (approver && policy.independentApprover && authorIds.includes(approver.accountId)) {
-          warnings.push(`${dept.label}: ${approver.displayName || 'the suggested approver'} raised this ECO and cannot approve it, so the approval is unassigned.`);
+          warnings.push(`${dept.label}: ${approver.displayName || 'the suggested approver'} raised or edited this ECO and cannot approve it, so the approval is unassigned.`);
           approver = null;
         }
         const fields = {
@@ -592,7 +638,8 @@ export async function createApprovals({ issueKey, accountId = null, as = 'user' 
           createdAt: new Date().toISOString(),
           createdBy: accountId,
           assignee: approver && !res.dropped?.includes('assignee') ? approver.accountId : null,
-          superseded: false
+          superseded: false,
+          editorsExcluded: true
         };
         try {
           await setApprovalIndex(String(res.id), record);
@@ -658,7 +705,7 @@ export async function createApprovals({ issueKey, accountId = null, as = 'user' 
     }
 
     const loadedAfter = { approvals: [...loaded.approvals, ...created], index: new Map(loaded.index) };
-    for (const a of created) loadedAfter.index.set(a.id, { ecoKey, department: a.department, revision: revision.id, superseded: false, assignee: a.assignee?.accountId || null });
+    for (const a of created) loadedAfter.index.set(a.id, { ecoKey, department: a.department, revision: revision.id, superseded: false, assignee: a.assignee?.accountId || null, editorsExcluded: true });
     const gate = await evaluateGate(ecoKey, { as, config, analysis, issue, actorAccountId: accountId, loaded: loadedAfter });
     log('approvals.done', { ecoKey, created: created.length, existing: existing.length, superseded: superseded.length });
     const byId = new Map(gate.approvals.map((a) => [a.id, a]));

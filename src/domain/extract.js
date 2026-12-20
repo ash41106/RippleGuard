@@ -101,10 +101,11 @@ const FASTENER = '\\b(?:DIN|ISO)\\d{2,5}-M\\d{1,2}[xX]\\d{1,3}\\b';
 const FASTENER_TOKEN = new RegExp(`^${FASTENER}$`, 'i');
 /**
  * More default formats: Molex 43025-0400, Toyota-style 90119-08A41, VW 5Q0-611-701-B, bearings 6205-2Z/C3,
- * firmware FW-3.2.1. Kept out of DEFAULT_CONFIG because a site's saved settings hold a copy of that pattern.
+ * firmware FW-3.2.1, Siemens 6ES7315-2EH14-0AB0, airframe 114A5528-1 and M83461/1-214, LT3045EDD#PBF,
+ * 12401610E4#2A, 0734.319.812, 11-0442-B. Kept out of DEFAULT_CONFIG because a site's saved settings hold a copy of that pattern.
  */
 const MORE_FORMATS =
-  '\\b(?:\\d{5}-\\d{4}|\\d{4,6}-\\d{2,3}[A-Z]\\d{1,4}|\\d[A-Z]\\d(?:-\\d{3}){2}(?:-[A-Z]{1,2})?|\\d{4,5}-\\d?[A-Z]{1,3}\\d?\\/[A-Z]\\d{1,2}|FW-\\d+(?:\\.\\d+){1,3})(?![A-Za-z0-9_]|[-.][A-Z0-9])';
+  '\\b(?:\\d{5}-\\d{4,5}|\\d[A-Z]{2}\\d{4}-\\d[A-Z]{2}\\d{2}-\\d[A-Z]{2}\\d|\\d{2,3}[A-Z]\\d{4,6}-\\d{1,4}|[A-Z]\\d{4,6}\\/\\d{1,2}-\\d{1,4}|[A-Z]{2,4}\\d{3,5}[A-Z0-9]*(?:-\\d(?:\\.\\d)?)?#[A-Z]{2,6}|\\d{6,10}[A-Z]\\d(?:#\\d?[A-Z]{1,2})?|\\d{4}\\.\\d{3}\\.\\d{3}|\\d{2,4}-\\d{3,5}-[A-Z]{1,2}|\\d{4,6}-[A-Z]\\d{1,3}|\\d{4,6}-\\d{2,3}[A-Z]\\d{1,4}|\\d[A-Z]\\d(?:-\\d{3}){2}(?:-[A-Z]{1,2})?|\\d{4,5}-\\d?[A-Z]{1,3}\\d?\\/[A-Z]\\d{1,2}|FW-\\d+(?:\\.\\d+){1,3})(?![A-Za-z0-9_]|[-.][A-Z0-9])';
 const withFasteners = (source) => (source === DEFAULT_CONFIG.partNumberPattern ? `(?:${FASTENER}|${MORE_FORMATS}|${source})` : source);
 
 function tokenPrefix(token) {
@@ -138,6 +139,7 @@ function isExcludedToken(token, excluded) {
   if (/^H\d{3,4}$/.test(token)) return true; // heat-treat condition (H1025)
   if (/^[1-8]\d{3}-T\d{1,4}$/.test(token)) return true; // aluminium alloy and temper (6061-T6)
   if (STANDARD_PREFIXES.includes(prefix) || NON_PART_PREFIXES.includes(prefix)) return true;
+  if (/^MY\d{2}$/.test(token) || /^[1-4]Q\d{2}$/.test(token) || /^TP-?\d{1,3}$/.test(token)) return true; // model year, cure date, test point
   if (/^M\d{2}$/.test(token)) return true; // metric thread designations (M10, M12)
   if (/^\d{4}-\d{2}-\d{2}$/.test(token) || /^\d{2}-\d{2}-\d{4}$/.test(token)) return true; // ISO and day-first dates
   if (/^(?:TO|SOT|SOD|SOIC|SOP|SSOP|TSSOP|QFN|DFN|LQFP|TQFP|QFP|BGA|DIP|SMA|SMB|SMC)-?\d+[A-Z]?$/.test(token)) return true; // package names
@@ -160,6 +162,7 @@ function isExcludedToken(token, excluded) {
 function stripNonPartText(text) {
   return text
     .replace(/\b(?:lot|batch|serial(?:\s*(?:no\.?|number))?|s\/n)\s*[:#]?\s*[A-Z0-9][A-Z0-9-]*/gi, ' ')
+    .replace(/\b(?:conveyor|machine(?:\s+type)?|station|test\s+point|complaint|cure\s+date)\s*[:#]*\s*[A-Z0-9]+(?:-[A-Z0-9]+)*\d\b/gi, ' ')
     .replace(/\b(?:ASTM|ASME|SAE|DIN|ANSI|JIS|JESD|UL|IEC|ISO|EN)\s+[A-Z]?\d[A-Za-z0-9./-]*/g, ' ');
 }
 
@@ -199,6 +202,16 @@ function intentRules(P) {
   const cur = `(?<cur>${P})`;
   const nw = `(?<nw>${P})`;
   return [
+    // "old one = X, new one = Y", "Current pouch PN X, new pouch PN Y"
+    ['replace', new RegExp(`\\b(?:old|current|existing)\\b[^\\n;,.]{0,30}?\\s${cur}[\\s\\S]{0,60}?\\b(?:new|proposed)\\b[^\\n;,.]{0,30}?\\s${nw}`, 'i')],
+    // "X out / Y in"
+    ['replace', new RegExp(`${cur}\\s+out\\b[^\\n]{0,10}?${nw}\\s+in\\b`, 'i')],
+    // "X is obsolete ... use Y", "X is phased out. Replace with Y"
+    ['replace', new RegExp(`${cur}[^\\n]{0,40}?\\b(?:obsolete|discontinued|end[\\s-]of[\\s-]life|EOL|phased\\s+out|no\\s+longer\\s+(?:made|available))\\b[^\\n]{0,40}?\\b(?:use|replaced?\\s+(?:with|by)|successor(?:\\s+is)?|go\\s+with)\\s+(?:the\\s+)?${nw}`, 'i')],
+    // "bracket X ... P/N rolls to Y"
+    ['change', new RegExp(`${cur}[\\s\\S]{0,120}?\\b(?:P\\/N|PN|part\\s+(?:number|no\\.?))\\s+(?:rolls|changes|becomes|goes|moves)\\s+(?:to\\s+)?${nw}`, 'i')],
+    // German: "X (wird) ersetzt durch Y", "X durch Y ersetzen"
+    ['replace', new RegExp(`${cur}${SHORT}\\sdurch\\s${SHORT}${nw}`, 'i')],
     // "BC-Y350 instead of / in place of BC-X200"
     ['replace', new RegExp(`${nw}${SHORT}\\s(?:instead\\s+of|in\\s+place\\s+of|in\\s+lieu\\s+of|rather\\s+than)\\s${SHORT}${cur}`, 'i')],
     // "BC-Y350 (was BC-X200)"

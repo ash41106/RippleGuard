@@ -29,6 +29,8 @@ import { generateNarrative, extractIntentWithLlm } from './llm.js';
 import { traceAssemblies, reachableAssemblies, bomEdgesOfPage } from './bomService.js';
 import { isEco, loadIssue, getProfile, sanitizeProfile, issueDescriptionText } from './ecoProfile.js';
 import { visiblePageIds } from './visibility.js';
+import { classifyTickets } from './tickets.js';
+import { contentEditors } from './editors.js';
 import { evaluateGate, holdParts as holdPartsOf } from './approvalsService.js';
 import { getConfig, getAnalysis, saveAnalysis, upsertHold, updateHoldsForEco, appendLedgerSafe, getLedger, getEcoIndex, updateEcoIndex, kvSet } from './storage.js';
 import { findPartSnippets, mentionsPart, pageIdFromUrl, storageToText, phrase, quote, unique, cleanPart, statusCategoryOf, truncate } from './util.js';
@@ -40,8 +42,6 @@ const MAX_BODY_FETCH = 40;
 /** Beyond the first pages, only keep reading while this much of the time budget is left. */
 const BODY_RESERVE_MS = 9000;
 const DOC_KIND_PRIORITY = { sop: 0, 'work-instruction': 1, bom: 2, 'test-procedure': 3, spec: 4, drawing: 5, other: 6 };
-const SUPPLIER_LABEL_RE = /^(supplier|supplier-order|po|purchase|purchasing|procurement|vendor)/i;
-const SUPPLIER_SUMMARY_RE = /\bPO[-\s#]?\d+|\bsupplier\b|\bvendor\b|\bpurchase order\b/i;
 
 /* ----------------------------------------------------------------- gather */
 
@@ -457,56 +457,6 @@ async function buildDocuments(as, { hits, linkedDocs, parts, capabilities, dl, w
   return out;
 }
 
-function classifyTickets(issues, { config, ecoKey, parts, siteUrl }) {
-  const tickets = [];
-  const conflicts = [];
-  const approvalLabel = String(config.approvalLabel || 'rippleguard-approval').toLowerCase();
-  for (const i of issues) {
-    const f = i.fields || {};
-    const labels = (f.labels || []).map((l) => String(l).toLowerCase());
-    if (labels.includes(approvalLabel)) continue;
-    if (ecoKey && (i.key === ecoKey || f.parent?.key === ecoKey)) continue;
-    let text = `${f.summary || ''}\n`;
-    try {
-      text += f.description && typeof f.description === 'object' ? adfToText(f.description) : String(f.description || '');
-    } catch {
-      /* ignore */
-    }
-    let matched = parts.filter((p) => mentionsPart(text, p));
-    // Found through a comment or custom field: worth listing as a ticket, not proof that another ECO changes the part.
-    const stated = matched.length > 0;
-    if (!stated) matched = parts.slice(0, 1);
-    const status = f.status?.name || 'Unknown';
-    const url = jira.issueUrl(siteUrl, i.key);
-    const qtyMatch = /\b(?:qty|quantity)\s*[:=]?\s*(\d[\d,]*)|\b(\d[\d,]*)\s*(?:pcs|pieces|units)\b/i.exec(text);
-    const qty = qtyMatch ? Number(String(qtyMatch[1] || qtyMatch[2]).replace(/,/g, '')) || null : null;
-    if (isEco(i, config) && stated) {
-      conflicts.push({ key: i.key, id: String(i.id), url, summary: f.summary || '', status, sharedParts: matched });
-      continue;
-    }
-    const isServiceDesk = f.project?.projectTypeKey === 'service_desk';
-    const supplierish = labels.some((l) => SUPPLIER_LABEL_RE.test(l)) || SUPPLIER_SUMMARY_RE.test(f.summary || '');
-    tickets.push({
-      key: i.key,
-      id: String(i.id),
-      url,
-      summary: f.summary || '',
-      status,
-      statusCategory: statusCategoryOf(f.status),
-      kind: supplierish ? 'supplier-order' : isServiceDesk ? 'jsm-request' : 'work-item',
-      projectKey: f.project?.key || null,
-      assigneeAccountId: f.assignee?.accountId || null,
-      assigneeName: f.assignee?.displayName || null,
-      dueDate: f.duedate || null,
-      matches: matched.map((part) => ({ part })),
-      qty,
-      source: isServiceDesk ? 'jsm' : 'jql',
-      isServiceDesk
-    });
-  }
-  return { tickets, conflicts };
-}
-
 async function filterForUser(accountId, { documents, tickets, conflicts }, warnings) {
   if (!accountId) {
     warnings.push('No initiating user was known, so permission-filtered results are empty.');
@@ -706,6 +656,7 @@ export async function runAnalysis({ issueKey, accountId = null, mode = 'user', c
           issue,
           analysis: { ecoKey, createdAt, revision, departments, parts, profile, impacts: gathered.impacts },
           recordEvents: false,
+          checkNew: false,
           timeoutMs: dl.budget(4000)
         }),
         dl.budget(5000),
@@ -725,7 +676,13 @@ export async function runAnalysis({ issueKey, accountId = null, mode = 'user', c
       reportPublished: types.has('REPORT_PUBLISHED')
     };
   };
-  const excludeAccountIds = config.approvalPolicy?.independentApprover ? unique([issue.fields?.reporter?.accountId, issue.fields?.creator?.accountId]) : [];
+  const editors = config.approvalPolicy?.independentApprover
+    ? await contentEditors(issue, { config, ecoIndex, timeoutMs: dl.budget(4000) }).catch((err) => {
+        logError('analysis.editors', err, { ecoKey });
+        return [];
+      })
+    : [];
+  const excludeAccountIds = config.approvalPolicy?.independentApprover ? unique([issue.fields?.reporter?.accountId, issue.fields?.creator?.accountId, ...editors]) : [];
   // Requirements only ratchet up within a revision: someone who sees fewer documents can't weaken the gate.
   const stickyDepartments = unique([
     ...(ecoIndex?.requiredByRevision?.[revision.id] || []),

@@ -32,6 +32,7 @@ import {
   setGateState,
   appendLedgerSafe,
   getLedgerWithVerification,
+  updateEcoIndex,
   kvSet
 } from '../services/storage.js';
 import { normalizeIssueKey, unique, statusCategoryOf } from '../services/util.js';
@@ -178,6 +179,12 @@ define('panel.saveProfile', async (payload, context) => {
     analysisStale = !!before && before.revision?.id !== changeRevision(effective, before.revision).id;
   } catch (err) {
     logError('panel.saveProfile.revision', err, { issueKey });
+  }
+  if (analysisStale || !before) {
+    // Whoever decides what the ECO changes can't also approve it.
+    await updateEcoIndex(issueKey, (prev) => ({ profileEditors: [...new Set([...(prev.profileEditors || []), context.accountId].filter(Boolean))].slice(-50) })).catch((err) =>
+      logError('panel.saveProfile.editors', err, { issueKey })
+    );
   }
   if (analysisStale) {
     // A cached "ready" must not survive a material change (the validator's failure policy reads it).

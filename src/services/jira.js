@@ -171,6 +171,21 @@ export async function lastStatusChanges(as, issues, { timeoutMs } = {}) {
   return out;
 }
 
+/** Changelog entries of one issue that touched the given fields. */
+export async function fieldChanges(as, issue, fieldIds, { timeoutMs } = {}) {
+  const out = [];
+  let nextPageToken;
+  let pages = 0;
+  do {
+    const body = { issueIdsOrKeys: [String(issue.id || issue.key)], fieldIds, maxResults: 1000 };
+    if (nextPageToken) body.nextPageToken = nextPageToken;
+    const res = await post(as, route`/rest/api/3/changelog/bulkfetch`, body, { timeoutMs });
+    for (const log of res?.issueChangeLogs || []) out.push(...(log.changeHistories || []));
+    nextPageToken = res?.nextPageToken;
+  } while (nextPageToken && ++pages < 5);
+  return out;
+}
+
 /** Add labels without touching the others (PUT issue with an update operation). */
 export async function addLabels(as, key, labels) {
   return put(as, route`/rest/api/3/issue/${key}`, { update: { labels: labels.map((l) => ({ add: l })) } });
