@@ -235,7 +235,8 @@ Still open: re-score with a fresh strict tester, UI mock scenarios for the new s
 - [ ] **Rovo chat** could not be opened on the test site; the agent, skill and actions are untested live.
 - [ ] **MCP:** call `check-change-impact` from an external client.
 - [ ] **What-If Simulator and Part Hold Lookup:** click through on the live site before recording.
-- [ ] **`RCA-88` is read as a part number** (and put on hold) because `RCA` is missing from `NON_PART_PREFIXES` in `src/domain/extract.js`. Fix and deploy only AFTER the demo video: `additionalParts` is in the revision fingerprint, so the fix can make ENG-10's sign-offs stale.
+- [x] `RCA-88` is no longer read as a part number. Revisions analysed by an earlier version keep their id, so ENG-10's sign-offs should stay valid (covered by a test; check live after deploying).
+- [x] Real-world hard test (`npm run test:hard`): 61/100 before the December 20 fixes, 99.5/100 after; 10 of 12 on ECO texts not used for tuning. It runs against a simulated Jira and Confluence. Attachment search and large result sets still need a live check.
 - [ ] **Teamwork Graph:** linked-page (depth-2) discovery has not returned a page live yet.
 - [ ] **v2.3.0 features:** check the new Settings cards and CSV import live.
 - [ ] **Dashboard scale:** `page.getDashboard` loads up to 500 analyses. Paginate if this becomes slow.

@@ -122,6 +122,10 @@ export function compactAnalysis(analysis) {
   }
   for (const t of imp.tickets || []) delete t.description;
   if (size() <= MAX_VALUE_BYTES) return a;
+  const trimmed = (imp.documents || []).length > 40 || (imp.tickets || []).length > 40;
+  if (trimmed) {
+    a.warnings = [...(a.warnings || []).slice(0, 12), `Only the first 40 documents and tickets are stored, of ${(imp.documents || []).length} document(s) and ${(imp.tickets || []).length} ticket(s) found.`];
+  }
   imp.documents = (imp.documents || []).slice(0, 40);
   imp.tickets = (imp.tickets || []).slice(0, 40);
   imp.people = (imp.people || []).slice(0, 40);

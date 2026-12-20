@@ -412,3 +412,65 @@ test('the approval label on an ECO cannot exempt it from the gate; hidden order 
   const g = await toRelease();
   assert.equal(g.result, false);
 });
+
+/** Put an analysis back to what a version before the `specs` field stored, RCA-88 misread included. */
+async function asStoredByOlderVersion(site) {
+  const { changeRevision, canonicalJSON, sha256Hex } = await import('../src/domain/index.js');
+  const key = [...site.kv.keys()].find((k) => /^analysis:ENG-1$/.test(k));
+  const analysis = site.kv.get(key);
+  const snapshot = { ...analysis.revision.snapshot, additionalParts: ['RCA-88'] };
+  delete snapshot.specs;
+  const fingerprint = await sha256Hex(canonicalJSON(snapshot));
+  const old = { ...analysis.revision, snapshot, fingerprint, id: fingerprint.slice(0, analysis.revision.id.length) };
+  site.kv.set(key, { ...analysis, revision: old });
+  assert.equal(typeof changeRevision, 'function');
+  return old;
+}
+
+test('sign-offs given before an app update stay valid, but a real edit still voids them', async () => {
+  const site = await setup({ approvals: false });
+  const old = await asStoredByOlderVersion(site);
+  await createApprovals({ issueKey: 'ENG-1', accountId: 'u-eng', as: 'user' });
+  assert.ok(site.approvalsOf('ENG-1').every((t) => t.fields.labels.includes(`rg-rev-${old.id}`)));
+  signAll(site, 'ENG-1');
+  const g = await gate();
+  assert.equal(g.state, 'ready', g.reasons.join(' '));
+  site.issue('ENG-1').fields.summary = 'ECO: Replace battery connector BC-X200 with ZZ-999';
+  site.issue('ENG-1').fields.description = adfDoc('Current part: BC-X200\nProposed part: ZZ-999');
+  assert.equal((await gate()).state, 'blocked');
+});
+
+test('changing only a rating after sign-off blocks release and names the change', async () => {
+  const site = await setup({ approvals: false, analysis: false });
+  const text = (amps) => adfDoc(`Current part: BC-X200\nProposed part: BC-Y350\nNew connector is rated ${amps} A.`);
+  site.issue('ENG-1').fields.description = text(60);
+  await runAnalysis({ issueKey: 'ENG-1', accountId: 'u-eng', mode: 'user' });
+  await createApprovals({ issueKey: 'ENG-1', accountId: 'u-eng', as: 'user' });
+  signAll(site, 'ENG-1');
+  assert.equal((await gate()).state, 'ready');
+  site.issue('ENG-1').fields.description = text(20);
+  const g = await gate();
+  assert.equal(g.state, 'blocked');
+  assert.deepEqual(g.changes.map((c) => [c.field, c.from, c.to]), [['specs', '60A', '20A']]);
+});
+
+test('with storage down an ECO is blocked; ordinary work and cancelling still go through', async () => {
+  const site = await setup();
+  site.addIssue({ key: 'ENG-50', summary: 'Tidy the lab' });
+  site.kvBroken = true;
+  const g = await toRelease();
+  assert.equal(g.result, false);
+  assert.match(g.errorMessage, /could not be read/);
+  assert.equal((await toRelease('10004')).result, true);
+  assert.equal((await productionGate({ issue: { key: 'ENG-50' }, transition: { to: { id: '10001' } } })).result, true);
+});
+
+test('an old analysis is flagged at the gate without blocking', async () => {
+  const site = await setup();
+  signAll(site, 'ENG-1');
+  const a = site.kv.get('analysis:ENG-1');
+  site.kv.set('analysis:ENG-1', { ...a, createdAt: new Date(Date.now() - 45 * 864e5).toISOString() });
+  const g = await gate();
+  assert.equal(g.state, 'ready');
+  assert.match(g.warnings.join(' '), /45 days old/);
+});

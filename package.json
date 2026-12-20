@@ -8,6 +8,7 @@
   "main": "src/index.js",
   "scripts": {
     "test": "node --test \"test/*.test.js\"",
+    "test:hard": "node test/hard/realworld.mjs",
     "lint": "forge lint",
     "smoke": "node scripts/smoke-integration.mjs",
     "ui:install": "npm --prefix static/ui install",

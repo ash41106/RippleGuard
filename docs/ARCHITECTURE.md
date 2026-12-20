@@ -310,7 +310,7 @@ Every resolver returns `{ ok: true, data }` or `{ ok: false, error: { code, mess
 - Description (ADF): the reason, a checklist, and a link back to the ECO.
 - If the project has no sub-task issue type, fall back to a Task linked with "relates to" (or "Blocks"), carrying the same labels.
 
-**Revisions.** `changeRevision(profile)` (`src/domain/fingerprint.js`) hashes everything in the profile that drives classification, routing, risk and disposition: parts, change type, form/fit/function, interchangeability, safety, regulation, frameworks and effectivity type. Wording, title and inventory counts are excluded. Each analysis stores `analysis.revision = { id, number, snapshot, fingerprint }`, computed from the profile *as stored or inferred*, before any AI fill-in, so that the gate can recompute it deterministically. Approvals are bound to the revision they were created for. Editing the ECO afterwards changes the revision, so earlier sign-offs become `stale`; `createApprovals` then creates fresh approvals for the new revision and labels the old ones `rg-superseded`.
+**Revisions.** `changeRevision(profile)` (`src/domain/fingerprint.js`) hashes everything in the profile that drives classification, routing, risk and disposition: parts, change type, form/fit/function, interchangeability, safety, regulation, frameworks, effectivity type, and the ratings and dimensions stated in the text (`specs`). Other wording, title and inventory counts are excluded. Each analysis stores `analysis.revision = { id, number, snapshot, fingerprint }`, computed from the profile *as stored or inferred*, before any AI fill-in, so that the gate can recompute it deterministically. Approvals are bound to the revision they were created for. Editing the ECO afterwards changes the revision, so earlier sign-offs become `stale` (revisions from a version without `specs` are compared without it, so an app update alone never voids a sign-off); `createApprovals` then creates fresh approvals for the new revision and labels the old ones `rg-superseded`.
 
 **Approval states** (`assessApproval`, `src/domain/approvalPolicy.js`), in order of precedence:
 1. `stale`: superseded, or bound to another revision.
@@ -330,7 +330,7 @@ Every resolver returns `{ ok: true, data }` or `{ ok: false, error: { code, mess
 - an approval of the current revision is pending, rejected or invalid;
 - an active conflicting ECO exists. This is a warning only and does not block.
 
-**Failure policy.** An unexpected error or timeout fails *open* for issues RippleGuard doesn't track. For a tracked ECO it fails *closed*, unless the last stored gate evaluation (`gatestate:{KEY}`) was `ready` for the same revision.
+**Failure policy.** An unexpected error or timeout fails *open* for issues RippleGuard doesn't track. For a tracked ECO it fails *closed*, unless the last stored gate evaluation (`gatestate:{KEY}`) was `ready` for the same revision. When KVS itself is down, Jira decides: an issue that looks like an ECO, or carries RippleGuard's issue properties, is blocked on the default gated statuses. Custom gated statuses and ECO rules live in KVS, so they don't apply during such an outage. If Jira doesn't answer either, the transition is allowed.
 
 The error message lists each blocking reason.
 

@@ -31,8 +31,12 @@ import { evaluateGate, holdParts as holdPartsOf } from './approvalsService.js';
 import { getConfig, getAnalysis, saveAnalysis, upsertHold, updateHoldsForEco, appendLedgerSafe, getLedger, getEcoIndex, updateEcoIndex, kvSet } from './storage.js';
 import { findPartSnippets, mentionsPart, pageIdFromUrl, storageToText, phrase, quote, unique, cleanPart, statusCategoryOf, truncate } from './util.js';
 
-const MAX_SEARCH_PARTS = 6;
-const MAX_BODY_FETCH = 15;
+const MAX_SEARCH_PARTS = 15;
+const MAX_DOCUMENTS = 200;
+const MAX_TICKETS = 200;
+const MAX_BODY_FETCH = 40;
+/** Beyond the first pages, only keep reading while this much of the time budget is left. */
+const BODY_RESERVE_MS = 9000;
 const DOC_KIND_PRIORITY = { sop: 0, 'work-instruction': 1, bom: 2, 'test-procedure': 3, spec: 4, drawing: 5, other: 6 };
 const SUPPLIER_LABEL_RE = /^(supplier|supplier-order|po|purchase|purchasing|procurement|vendor)/i;
 const SUPPLIER_SUMMARY_RE = /\bPO[-\s#]?\d+|\bsupplier\b|\bvendor\b|\bpurchase order\b/i;
@@ -73,8 +77,10 @@ export async function gatherImpacts(ctx) {
   sources.cql.count = hits.length;
 
   let rawTickets = [];
-  if (jqlRes.status === 'fulfilled') rawTickets = jqlRes.value;
-  else {
+  if (jqlRes.status === 'fulfilled') {
+    rawTickets = jqlRes.value.issues;
+    if (jqlRes.value.more) warnings.push(`Only the first ${rawTickets.length} open tickets were checked; more mention these parts.`);
+  } else {
     logError('analysis.jql', jqlRes.reason);
     warnings.push(`Jira search for open tickets failed: ${jqlRes.reason?.message || jqlRes.reason}`);
   }
@@ -212,20 +218,37 @@ async function searchDocuments(as, parts, dl) {
   let unavailable = false;
   const results = await mapLimitSettled(parts, 3, async (part) => {
     const cql = `type = page AND (text ~ ${phrase(part)} OR title ~ ${phrase(part)}) ORDER BY lastmodified DESC`;
-    return { part, hits: await confluence.searchPages(as, cql, { limit: 25, timeoutMs: dl.budget(8000) }) };
+    const { hits, more } = await confluence.searchAll(as, cql, { max: MAX_DOCUMENTS, budget: dl.budget });
+    return { part, hits, more };
   });
-  for (const r of results) {
+  // Drawings, BOM sheets and control plans are often attached files; Confluence indexes their text.
+  const files = (
+    await mapLimitSettled(parts, 4, async (part) => {
+      const { hits, more } = await confluence.searchAll(as, `type = attachment AND text ~ ${phrase(part)}`, { max: 100, budget: dl.budget });
+      return { part, hits, more };
+    })
+  ).map((r) => ({ ...r, files: true }));
+  for (const r of [...results, ...files]) {
     if (!r.ok) {
+      if (r.files) {
+        logError('analysis.attachments', r.error);
+        warnings.push('Attached files (PDF, Excel, drawings) could not be searched.');
+        continue;
+      }
       if (confluence.isUnavailable(r.error)) unavailable = true;
       else warnings.push(`Confluence search failed for a part: ${r.error.message}`);
       continue;
     }
+    if (r.value.more) warnings.push(`Only the first ${r.value.hits.length} ${r.files ? 'attached files' : 'documents'} that mention ${r.value.part} are listed; there are more.`);
     for (const h of r.value.hits) {
       // RippleGuard's own audit reports quote the part number; they are output, not controlled documents.
       if (/^ECO Audit Report — /.test(String(h.title || ''))) continue;
       const prev = byId.get(h.id);
-      if (prev) prev.searchParts.push(r.value.part);
-      else byId.set(h.id, { ...h, searchParts: [r.value.part] });
+      const file = h.attachment ? [{ name: h.attachment, part: r.value.part, excerpt: h.excerpt }] : [];
+      if (prev) {
+        prev.searchParts.push(r.value.part);
+        prev.files.push(...file);
+      } else byId.set(h.id, { ...h, searchParts: [r.value.part], files: file });
     }
   }
   if (unavailable) warnings.push('Confluence is not available on this site (or the app cannot access it); documents were not searched.');
@@ -233,17 +256,19 @@ async function searchDocuments(as, parts, dl) {
 }
 
 async function searchTickets(as, parts, ecoKey, dl) {
-  if (!parts.length) return [];
+  if (!parts.length) return { issues: [], more: false };
   const textClause = parts.map((p) => `text ~ ${phrase(p)}`).join(' OR ');
   const jql = `(${textClause}) AND statusCategory != Done${ecoKey ? ` AND key != ${ecoKey}` : ''} ORDER BY updated DESC`;
-  return withTimeout(
+  const issues = await withTimeout(
     jira.searchJql(as, jql, {
       fields: ['summary', 'status', 'labels', 'project', 'assignee', 'duedate', 'issuetype', 'description', 'parent'],
-      max: 50
+      max: MAX_TICKETS + 1,
+      pageSize: 100
     }),
-    dl.budget(8000),
+    dl.budget(10000),
     'jql search'
   );
+  return { issues: issues.slice(0, MAX_TICKETS), more: issues.length > MAX_TICKETS };
 }
 
 function safeDocKind(title, labels) {
@@ -286,7 +311,8 @@ async function buildDocuments(as, { hits, linkedDocs, parts, capabilities, dl, w
     source: 'cql',
     depth: 1,
     _excerpt: h.excerpt,
-    _searchParts: h.searchParts
+    _searchParts: h.searchParts,
+    _files: h.files || []
   }));
   const known = new Set(docs.map((d) => d.id));
   for (const l of linkedDocs) {
@@ -318,8 +344,8 @@ async function buildDocuments(as, { hits, linkedDocs, parts, capabilities, dl, w
 
   if (capabilities.confluence) {
     const top = docs.slice(0, MAX_BODY_FETCH);
-    const fetched = await mapLimitSettled(top, 5, async (d) => {
-      if (dl.remaining() < 1500) return null;
+    const fetched = await mapLimitSettled(top, 8, async (d, i) => {
+      if (dl.remaining() < (i < 15 ? 1500 : BODY_RESERVE_MS)) return null;
       return confluence.getPage(as, d.id, { body: true, timeoutMs: dl.budget(6000) });
     });
     let failures = 0;
@@ -347,6 +373,9 @@ async function buildDocuments(as, { hits, linkedDocs, parts, capabilities, dl, w
     if (failures) warnings.push(`${failures} document(s) could not be read in full; excerpts were used.`);
   }
 
+  const unread = docs.filter((d) => !d._bodyFetched && d.source !== 'remote-link').length;
+  if (capabilities.confluence && unread) warnings.push(`${unread} document(s) were found but not read in full, so a safety note in them may be missed. Review them by hand.`);
+
   // Remote-link pages that could not be read are dropped (no access or deleted)
   const out = [];
   for (const d of docs) {
@@ -357,6 +386,15 @@ async function buildDocuments(as, { hits, linkedDocs, parts, capabilities, dl, w
       if (!d.matches.length) d.matches = (d._searchParts || []).map((part) => ({ part, snippet: truncate(ex, 200) }));
       d.safetySignals = safeSafety(`${d.title}\n${ex}`);
     }
+    if (d._files?.length) {
+      const names = unique(d._files.map((f) => f.name));
+      d.attachments = names.slice(0, 10);
+      d.title = `${d.title} (attached: ${names.slice(0, 2).join(', ')}${names.length > 2 ? `, +${names.length - 2}` : ''})`;
+      if (d.docKind === 'other') d.docKind = safeDocKind(names.join(' '));
+      d.matches = [...d.matches, ...d._files.slice(0, 4).map((f) => ({ part: f.part, snippet: truncate(`${f.name}: ${f.excerpt || 'mentions the part'}`, 200) }))];
+      d.safetySignals = unique([...d.safetySignals, ...safeSafety(d._files.map((f) => `${f.name}\n${f.excerpt}`).join('\n'))]);
+    }
+    delete d._files;
     if (d._bomEdges) bomEdges.push(...d._bomEdges);
     delete d._bomEdges;
     delete d._excerpt;
@@ -421,7 +459,7 @@ async function filterForUser(accountId, { documents, tickets, conflicts }, warni
     return { documents: [], tickets: [], conflicts: [] };
   }
   const [allowedDocs, allowedIssues] = await Promise.all([
-    mapLimit(documents, 5, async (d) => ((await confluence.canUserReadPage(accountId, d.id)) ? d : null)),
+    mapLimit(documents, 10, async (d) => ((await confluence.canUserReadPage(accountId, d.id)) ? d : null)),
     jira.filterBrowsableIssueIds(accountId, [...tickets.map((t) => t.id), ...conflicts.map((c) => c.id)], Object.fromEntries([...tickets, ...conflicts].map((x) => [String(x.id), x.key]))).catch((err) => {
       logError('analysis.permissionCheck', err);
       return new Set();
@@ -563,7 +601,8 @@ export async function runAnalysis({ issueKey, accountId = null, mode = 'user', c
 
   // The revision is taken from the profile as stored or inferred, before any AI fill-in or config default,
   // so the gate can recompute it deterministically and detect later edits.
-  const base = changeRevision(loaded);
+  // A released ECO keeps the terms it was signed on; an open one is re-read by today's rules.
+  const base = changeRevision(loaded, statusCategoryOf(issue.fields?.status) === 'done' ? prior?.revision : null);
   const history = revisionHistory(ecoIndex, prior);
   const revision = { id: base.id, number: revisionNumberFor(history, base.id), snapshot: base.snapshot, fingerprint: base.fingerprint };
   const createdAt = new Date().toISOString();

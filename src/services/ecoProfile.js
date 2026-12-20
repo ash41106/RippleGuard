@@ -68,7 +68,7 @@ export function sanitizeProfile(input, { ecoKey = null, source = 'profile' } = {
     proposedPart,
     additionalParts: unique((Array.isArray(input.additionalParts) ? input.additionalParts : []).map((p) => cleanPart(String(p))).filter(Boolean))
       .filter((p) => p !== currentPart && p !== proposedPart)
-      .slice(0, 10),
+      .slice(0, 20),
     description: str(input.description, 8000),
     productLine: str(input.productLine, 200) || null,
     changeType: CHANGE_TYPES.includes(input.changeType) ? input.changeType : 'design',
@@ -98,7 +98,7 @@ export async function loadIssue(as, key) {
 export function inferFromIssue(issue, config) {
   const f = issue.fields || {};
   const profile = inferProfile({ key: issue.key, summary: f.summary || '', description: issueDescriptionText(issue), labels: f.labels || [] }, config);
-  return { ...profile, ecoKey: issue.key, source: 'inferred' };
+  return { ...profile, ecoKey: issue.key, source: 'inferred', specText: `${f.summary || ''}\n${issueDescriptionText(issue)}` };
 }
 
 /**
@@ -118,6 +118,8 @@ export async function getProfile(as, issue, config) {
     const merged = sanitizeProfile({ ...inferred, ...stripEmpty(stored) }, { ecoKey: issue.key, source: 'profile' });
     if (!merged.description) merged.description = inferred.description;
     if (!merged.title) merged.title = inferred.title || issue.fields?.summary || issue.key;
+    // Ratings are read from the live work item as well, so editing it after sign-off is noticed.
+    merged.specText = `${inferred.specText}\n${stored.description && stored.description !== inferred.description ? stored.description : ''}`;
     return { profile: merged, stored: true };
   } catch (err) {
     logError('profile.sanitizeStored', err, { issueKey: issue.key });

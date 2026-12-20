@@ -29,16 +29,48 @@ function absolute(baseWiki, webui) {
  * CQL search restricted to pages. Returns normalised hits.
  * [{ id, title, url, spaceKey, spaceName, lastModified, version, excerpt, labels }]
  */
-export async function searchPages(as, cql, { limit = 25, timeoutMs } = {}) {
+export async function searchPages(as, cql, opts = {}) {
+  return (await searchContent(as, cql, opts)).hits;
+}
+
+/**
+ * Search page by page until `max` results. Attachments come back as a hit on the page that holds them.
+ * @returns {Promise<{ hits: object[], more: boolean }>} more = the site has results beyond `max`
+ */
+export async function searchAll(as, cql, { max = 200, pageSize = 50, budget } = {}) {
+  const hits = [];
+  let cursor;
+  do {
+    let page;
+    try {
+      page = await searchContent(as, cql, { limit: Math.min(pageSize, max - hits.length), cursor, timeoutMs: budget?.(8000) });
+    } catch (err) {
+      if (!hits.length) throw err;
+      logError('confluence.searchAll', err, { got: hits.length });
+      return { hits, more: true };
+    }
+    hits.push(...page.hits);
+    const stuck = page.cursor && page.cursor === cursor;
+    cursor = stuck ? null : page.cursor;
+    if (stuck) return { hits, more: true };
+  } while (cursor && hits.length < max);
+  return { hits, more: !!cursor };
+}
+
+async function searchContent(as, cql, { limit = 25, cursor, timeoutMs } = {}) {
   const params = new URLSearchParams({
     cql,
     limit: String(limit),
-    expand: 'content.version,content.space,content.history,content.metadata.labels'
+    expand: 'content.version,content.space,content.history,content.metadata.labels,content.container'
   });
+  if (cursor) params.set('cursor', cursor);
   const res = await get(as, route`/wiki/rest/api/search?${params}`, { timeoutMs });
   const base = await wikiBase(res?._links?.base);
-  return (res?.results || [])
-    .filter((r) => r.content && r.content.id && (r.content.type || 'page') === 'page')
+  const next = /[?&]cursor=([^&]+)/.exec(res?._links?.next || '');
+  const hits = (res?.results || [])
+    .filter((r) => r.content && r.content.id && ['page', 'attachment'].includes(r.content.type || 'page'))
+    .map(attachmentToPage)
+    .filter(Boolean)
     .map((r) => {
       const c = r.content;
       return {
@@ -51,9 +83,20 @@ export async function searchPages(as, cql, { limit = 25, timeoutMs } = {}) {
         version: c.version?.number ?? null,
         ownerAccountId: c.history?.createdBy?.accountId || c.version?.by?.accountId || null,
         excerpt: stripHighlight(r.excerpt || ''),
-        labels: (c.metadata?.labels?.results || []).map((l) => l.name)
+        labels: (c.metadata?.labels?.results || []).map((l) => l.name),
+        ...(c.attachment ? { attachment: c.attachment } : {})
       };
     });
+  return { hits, cursor: next ? decodeURIComponent(next[1]) : null };
+}
+
+/** An attachment is reported on its page: that is where it is opened, and the page's permissions apply to it. */
+function attachmentToPage(r) {
+  const c = r.content;
+  if (c.type !== 'attachment') return r;
+  const id = c.container?.id || /[?&]pageId=(\d+)|\/pages\/(\d+)/.exec(c._links?.webui || r.url || '')?.slice(1).find(Boolean);
+  if (!id || (c.container?.type && c.container.type !== 'page')) return null;
+  return { ...r, content: { ...c, id, title: c.container?.title || 'Page with attachment', metadata: null, _links: { webui: c.container?._links?.webui || c._links?.webui }, attachment: c.title || r.title || 'attachment' } };
 }
 
 function stripHighlight(s) {

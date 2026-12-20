@@ -285,3 +285,19 @@ test('realistic medical, aerospace and TI formats parse; lots, ASTM grades and J
   assert.ok(extractParts('fuse 0451005.MRL').includes('0451005.MRL'));
   assert.deepEqual(extractParts('Per JESD22-A113 and ASTM A276, rod H1025'), []);
 });
+
+test('report numbers and alloy tempers are not parts; more part formats and phrasings are read', async () => {
+  const { parseChangeIntent } = await import('../src/domain/extract.js');
+  const { DEFAULT_CONFIG } = await import('../src/domain/config.js');
+  const P = DEFAULT_CONFIG.partNumberPattern;
+  assert.deepEqual(extractParts('BC-X200 failed, see RCA-88. Body 6061-T6.', P), ['BC-X200']);
+  for (const [text, cur, next] of [
+    ['Use BC-Y350 instead of BC-X200', 'BC-X200', 'BC-Y350'],
+    ['Replace 43025-0400 with 43045-0412', '43025-0400', '43045-0412'],
+    ['Replace O-ring 10045678 with 10045912', '10045678', '10045912'],
+    ['please swap bc-x200 for bc-y350', 'BC-X200', 'BC-Y350'],
+  ]) {
+    const r = parseChangeIntent(text, P);
+    assert.deepEqual([r.currentPart, r.proposedPart], [cur, next], text);
+  }
+});

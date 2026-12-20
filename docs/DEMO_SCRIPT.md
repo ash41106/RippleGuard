@@ -31,7 +31,7 @@ If none of the optional scenes is verified, say once in the close: *"RippleGuard
 
 ## Recording tips
 - Use 1080p, browser zoom at 110%, dark mode for the radar shots and light mode for Confluence.
-- Do not show Portfolio or Part Hold Lookup: `RCA-88` (a report number) is wrongly listed as a held part until the next fix.
+- `RCA-88` (a report number) is no longer read as a part. Re-run the ENG-3 analysis after deploying to clear its old hold.
 - Leave ENG-3 in *In Progress*, and press nothing but tabs on ENG-10.
 - Add captions; judges often watch without sound.
 

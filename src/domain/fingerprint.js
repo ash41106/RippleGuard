@@ -4,7 +4,7 @@
  * when the ECO is edited afterwards (new proposed part, FFF flags, safety flag...) the fingerprint changes
  * and earlier sign-offs no longer count. Editorial edits (wording, title, inventory counts) do not change it.
  */
-import { normalizeProfile } from './extract.js';
+import { extractSpecs, normalizeProfile } from './extract.js';
 import { canonicalJSON, sha256Hex } from './ledger.js';
 
 /** Human labels for the fingerprinted fields (used in "what changed" messages). */
@@ -21,6 +21,7 @@ export const REVISION_FIELD_LABELS = Object.freeze({
   regulated: 'Regulated product',
   regulatoryFrameworks: 'Regulatory frameworks',
   effectivity: 'Effectivity',
+  specs: 'Ratings and dimensions',
 });
 
 /** Short id used in approval labels (`rg-rev-<id>`). */
@@ -46,15 +47,35 @@ export function changeSnapshot(profile) {
     regulated: p.regulated,
     regulatoryFrameworks: [...p.regulatoryFrameworks].sort(),
     effectivity: p.effectivity.type,
+    specs: extractSpecs(typeof profile?.specText === 'string' ? profile.specText : `${p.title}\n${p.description}`),
   };
+}
+
+/** Document numbers earlier versions wrongly read as affected parts. */
+const FORMER_FALSE_PART = /^RCA-?\d+$/;
+
+/**
+ * The current revision, compared on the terms of an earlier one. Sign-offs given before an app update stay valid
+ * when only RippleGuard's reading changed: fields the earlier snapshot didn't record are left out, and report
+ * numbers it listed as parts are ignored. A real edit still gives a new revision.
+ */
+function inTermsOf(snapshot, earlier) {
+  const s = { ...snapshot };
+  if (!('specs' in earlier.snapshot)) delete s.specs;
+  const was = { ...earlier.snapshot, additionalParts: (earlier.snapshot.additionalParts || []).filter((x) => !FORMER_FALSE_PART.test(x)) };
+  return canonicalJSON(s) === canonicalJSON(was) ? earlier : null;
 }
 
 /**
  * @param {object} profile
+ * @param {{ id, fingerprint, snapshot }|null} [earlier] revision to compare with (the analysed one)
  * @returns {{ id: string, fingerprint: string, snapshot: object }} id = first REVISION_ID_LENGTH hex chars
  */
-export function changeRevision(profile) {
+export function changeRevision(profile, earlier = null) {
   const snapshot = changeSnapshot(profile);
+  if (earlier?.id && earlier.snapshot && inTermsOf(snapshot, earlier)) {
+    return { id: earlier.id, fingerprint: earlier.fingerprint, snapshot: earlier.snapshot };
+  }
   const fingerprint = sha256Hex(canonicalJSON(snapshot));
   return { id: fingerprint.slice(0, REVISION_ID_LENGTH), fingerprint, snapshot };
 }
@@ -75,7 +96,15 @@ export function diffSnapshots(from, to) {
   const b = to && typeof to === 'object' ? to : {};
   const out = [];
   for (const field of Object.keys(REVISION_FIELD_LABELS)) {
+    if (field === 'specs' && !('specs' in a && 'specs' in b)) continue; // not recorded by earlier versions
     if (canonicalJSON(a[field] ?? null) === canonicalJSON(b[field] ?? null)) continue;
+    if (field === 'specs') {
+      const gone = a.specs.filter((x) => !b.specs.includes(x));
+      const fresh = b.specs.filter((x) => !a.specs.includes(x));
+      const moved = !gone.length && !fresh.length;
+      out.push({ field, label: REVISION_FIELD_LABELS[field], from: show(moved ? a.specs.slice(0, 6) : gone.slice(0, 6)), to: show(moved ? b.specs.slice(0, 6) : fresh.slice(0, 6)) });
+      continue;
+    }
     out.push({ field, label: REVISION_FIELD_LABELS[field], from: show(a[field]), to: show(b[field]) });
   }
   return out;

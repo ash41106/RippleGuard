@@ -115,6 +115,8 @@ export function determineDepartments(profile, classification, impacts, config, {
   const openSup = openSupplierTickets(im);
   const procDocs = processDocs(im);
   const signals = allDocSignals(im);
+  // Correcting a document without touching the part or its process concerns nobody who buys or builds it.
+  const paperOnly = p.changeType === 'documentation' && !classI && !p.proposedPart;
 
   /** @type {Record<string, string|null>} */
   const need = {};
@@ -132,7 +134,7 @@ export function determineDepartments(profile, classification, impacts, config, {
   // Procurement
   const procReasons = [];
   if (p.changeType === 'supplier') procReasons.push('supplier/source change');
-  if (openSup.length) procReasons.push(`${plural(openSup.length, 'open supplier order')} (${openSup.map((t) => t.key).join(', ')}) ${openSup.length === 1 ? 'references' : 'reference'} the affected part`);
+  if (openSup.length && !paperOnly) procReasons.push(`${plural(openSup.length, 'open supplier order')} (${openSup.map((t) => t.key).join(', ')}) ${openSup.length === 1 ? 'references' : 'reference'} the affected part`);
   if (p.proposedPart) procReasons.push(`new part ${p.proposedPart} must be sourced and qualified`);
   if (procReasons.length) need.procurement = `${capitalise(joinList(procReasons))}.`;
 
@@ -145,7 +147,7 @@ export function determineDepartments(profile, classification, impacts, config, {
   }
 
   // Manufacturing Engineering
-  if (p.changeType === 'process' || procDocs.length) {
+  if (p.changeType === 'process' || (procDocs.length && !paperOnly)) {
     const why = [];
     if (p.changeType === 'process') why.push('manufacturing process change');
     if (procDocs.length) why.push(`${plural(procDocs.length, 'SOP/work instruction', 'SOPs/work instructions')} must be revised (${procDocs.map((d) => d.title).slice(0, 3).join('; ')}${procDocs.length > 3 ? '; …' : ''})`);

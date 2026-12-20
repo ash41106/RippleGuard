@@ -9,7 +9,7 @@ import { arr, obj, str, uniq } from './util.js';
 /** Prefixes of standards references (ISO 9001, IEC-62133, UL2271, AS9100, IATF16949, EN 50604, IPC-A-610 ...). */
 export const STANDARD_PREFIXES = Object.freeze([
   'ISO', 'IEC', 'UL', 'AS', 'IATF', 'EN', 'IPC', 'ASTM', 'ANSI', 'DIN', 'JIS', 'SAE', 'MIL', 'NFPA', 'EIA', 'IEEE',
-  'CFR', 'UN', 'BS', 'GB', 'CISPR', 'AEC', 'JEDEC', 'ASME', 'NEMA', 'JESD',
+  'CFR', 'AMS', 'UN', 'BS', 'GB', 'CISPR', 'AEC', 'JEDEC', 'ASME', 'NEMA', 'JESD',
 ]);
 
 /**
@@ -17,7 +17,7 @@ export const STANDARD_PREFIXES = Object.freeze([
  * purchase orders, serial/lot numbers, ingress ratings, calendar references.
  */
 export const NON_PART_PREFIXES = Object.freeze([
-  'SOP', 'WI', 'DOC', 'ECO', 'ECR', 'ECN', 'DCN', 'NCR', 'CAPA', 'RFC', 'CVE', 'REV', 'PO', 'PR', 'SN', 'LOT',
+  'SOP', 'WI', 'DOC', 'RCA', 'ECO', 'ECR', 'ECN', 'DCN', 'NCR', 'CAPA', 'RFC', 'CVE', 'REV', 'PO', 'PR', 'SN', 'LOT',
   'IP', 'FY', 'CW', 'KW', 'WK', 'Q', 'PPAP', 'FAI', 'APQP', 'FMEA', 'PFMEA', 'DFMEA', 'HTTP', 'UTF',
   'SHA', 'MD', 'COVID', 'USB', 'RS', 'XP', 'CAN', 'I2C', 'SPI', 'GPIO', 'WIFI', 'BT', 'LTE', 'IEEE', 'RFID', 'NFC', 'PCIE', 'SATA', 'DDR', 'LPDDR', 'HDMI',
 ]);
@@ -99,7 +99,13 @@ function patternSource(pattern) {
 /** Standard fasteners ordered as parts: DIN933-M8X20, ISO4017-M8x20. A bare "M8x20" stays a dimension. */
 const FASTENER = '\\b(?:DIN|ISO)\\d{2,5}-M\\d{1,2}[xX]\\d{1,3}\\b';
 const FASTENER_TOKEN = new RegExp(`^${FASTENER}$`, 'i');
-const withFasteners = (source) => (source === DEFAULT_CONFIG.partNumberPattern ? `(?:${FASTENER}|${source})` : source);
+/**
+ * More default formats: Molex 43025-0400, Toyota-style 90119-08A41, VW 5Q0-611-701-B, bearings 6205-2Z/C3,
+ * firmware FW-3.2.1. Kept out of DEFAULT_CONFIG because a site's saved settings hold a copy of that pattern.
+ */
+const MORE_FORMATS =
+  '\\b(?:\\d{5}-\\d{4}|\\d{4,6}-\\d{2,3}[A-Z]\\d{1,4}|\\d[A-Z]\\d(?:-\\d{3}){2}(?:-[A-Z]{1,2})?|\\d{4,5}-\\d?[A-Z]{1,3}\\d?\\/[A-Z]\\d{1,2}|FW-\\d+(?:\\.\\d+){1,3})(?![A-Za-z0-9_]|[-.][A-Z0-9])';
+const withFasteners = (source) => (source === DEFAULT_CONFIG.partNumberPattern ? `(?:${FASTENER}|${MORE_FORMATS}|${source})` : source);
 
 function tokenPrefix(token) {
   const m = /^[A-Z]+/.exec(token);
@@ -130,6 +136,7 @@ function isExcludedToken(token, excluded) {
   const prefix = tokenPrefix(token);
   if (prefix === 'SN' && /^SN\d{2}[A-Z]/.test(token)) return false; // TI parts (SN74LVC1G08), not serial numbers
   if (/^H\d{3,4}$/.test(token)) return true; // heat-treat condition (H1025)
+  if (/^[1-8]\d{3}-T\d{1,4}$/.test(token)) return true; // aluminium alloy and temper (6061-T6)
   if (STANDARD_PREFIXES.includes(prefix) || NON_PART_PREFIXES.includes(prefix)) return true;
   if (/^M\d{2}$/.test(token)) return true; // metric thread designations (M10, M12)
   if (/^\d{4}-\d{2}-\d{2}$/.test(token) || /^\d{2}-\d{2}-\d{4}$/.test(token)) return true; // ISO and day-first dates
@@ -192,6 +199,14 @@ function intentRules(P) {
   const cur = `(?<cur>${P})`;
   const nw = `(?<nw>${P})`;
   return [
+    // "BC-Y350 instead of / in place of BC-X200"
+    ['replace', new RegExp(`${nw}${SHORT}\\s(?:instead\\s+of|in\\s+place\\s+of|in\\s+lieu\\s+of|rather\\s+than)\\s${SHORT}${cur}`, 'i')],
+    // "BC-Y350 (was BC-X200)"
+    ['replace', new RegExp(`${nw}[\\s,]*\\(?\\s*(?:was|formerly|previously)\\s*:?\\s+${cur}`, 'i')],
+    // "switch to BC-Y350 from BC-X200"
+    ['change', new RegExp(`\\b(?:chang|switch|migrat|mov)\\w*\\s(?:over\\s+)?to\\s${SHORT}${nw}${SHORT}\\sfrom\\s${SHORT}${cur}`, 'i')],
+    // "Replace O-ring 10045678 with 10045912": digits only, so both sides must be there
+    ['replace', /\b(?:replac|swap|substitut|chang)\w*\s[^\n;.]{0,40}?\b(?<cur>\d{6,10})\s+(?:with|by|for|to)\s+[^\n;.]{0,25}?\b(?<nw>\d{6,10})\b(?!\s*(?:pcs|pieces|units|ea)\b)/i],
     // "BC-X200 -> BC-Y350", "=>", "→", "⇒", "➔"
     ['replace', new RegExp(`${cur}\\s*${ARROWS}\\s*${nw}`, 'i')],
     // "BC-Y350 replaces / supersedes BC-X200"
@@ -232,6 +247,27 @@ const LABEL_TAIL = '\\s*(?:part(?:\\s*(?:no\\.?|number|#))?|p\\/n|pn|component|i
  * @returns {{currentPart: string|null, proposedPart: string|null, verb: string|null}}
  */
 export function parseChangeIntent(text, pattern, excludeKeys = []) {
+  const found = parseIntent(text, pattern, excludeKeys);
+  if (found.currentPart || found.proposedPart) return found;
+  // People also type part numbers in lower case ("bc-x200"). Only tried when nothing else was found.
+  const lower = str(text).replace(/\b[a-z]{1,6}-[a-z]{0,2}\d{2,}[a-z0-9]*(?:-[a-z0-9]+)*\b/g, (m) => m.toUpperCase());
+  return lower === str(text) ? found : parseIntent(lower, pattern, excludeKeys);
+}
+
+/** "Successor is BC-Y350", "use BC-Y350 instead": the replacement named in a sentence of its own. */
+function namedSuccessor(t, P, current, ok) {
+  const res = [
+    new RegExp(`\\b(?:successor|replacement|substitute|alternative)\\b(?:\\s+(?:part|is|will\\s+be|p\\/n))*\\s*[:=]?\\s*(?<nw>${P})`, 'i'),
+    new RegExp(`\\b(?:use|go\\s+with|switch\\s+to|move\\s+to)\\s(?<nw>${P})`, 'i'),
+  ];
+  for (const re of res) {
+    const tok = re.exec(t)?.groups?.nw;
+    if (tok && ok(tok) && tok.toUpperCase() !== current) return tok.toUpperCase();
+  }
+  return null;
+}
+
+function parseIntent(text, pattern, excludeKeys) {
   const t = stripNonPartText(str(text));
   const none = { currentPart: null, proposedPart: null, verb: null };
   if (!t.trim()) return none;
@@ -262,8 +298,12 @@ export function parseChangeIntent(text, pattern, excludeKeys = []) {
   const parts = extractParts(t, P, keys);
 
   // 3. removal / addition
-  const rm = new RegExp(`\\b(?:remov|delet|obsolet|discontinu|eliminat|retir|phas\\w*[\\s-]?out)\\w*\\s${GAP}(?<cur>${P})`, 'i').exec(t);
-  if (rm && ok(rm.groups.cur)) return { currentPart: rm.groups.cur.toUpperCase(), proposedPart: null, verb: 'remove' };
+  const rm = new RegExp(`\\b(?:remov|delet|obsolet|discontinu|eliminat|retir|phas\\w*[\\s-]?out)\\w*[ \\t]${GAP}(?<cur>${P})`, 'i').exec(t);
+  if (rm && ok(rm.groups.cur)) {
+    const cur = rm.groups.cur.toUpperCase();
+    const next = namedSuccessor(t, P, cur, ok);
+    return { currentPart: cur, proposedPart: next, verb: next ? 'replace' : 'remove' };
+  }
   const add = new RegExp(`\\b(?:add|introduc|insert)\\w*\\s${GAP}(?<nw>${P})`, 'i').exec(t);
   if (add && ok(add.groups.nw) && parts.length <= 1) return { currentPart: null, proposedPart: add.groups.nw.toUpperCase(), verb: 'add' };
 
@@ -271,6 +311,20 @@ export function parseChangeIntent(text, pattern, excludeKeys = []) {
   if (parts.length >= 2) return { currentPart: parts[0], proposedPart: parts[1], verb: 'change' };
   if (parts.length === 1) return { currentPart: parts[0], proposedPart: null, verb: 'modify' };
   return none;
+}
+
+// ---------------------------------------------------------------- ratings and dimensions
+
+const SPEC_RE = /(?<![\w.,-])[±+-]?\d+(?:[.,]\d+)*\s?(?:(?:[kmµu]?A|[km]?V|[kmM]?W|[km]?Ah|[km]?Wh|[kmM]?Ω|[kM]?ohms?|mm|cm|µm|um|mils?|inch(?:es)?|k?N·?m|k?N|[kM]Pa|bar|psi|[kMG]?Hz|kg|mg|lbs?)(?![A-Za-z0-9])|°\s?[CF]|%)|\b[1-8]\d{3}-T\d{1,4}\b/g;
+
+/**
+ * Ratings, dimensions, tolerances and alloys stated in a change, in order ("40A", "60A", "+1.2mm", "6061-T6").
+ * Part of the change revision: editing "60 A" to "20 A" after sign-off is a different change.
+ * @param {unknown} text
+ * @returns {string[]}
+ */
+export function extractSpecs(text) {
+  return (str(text).match(SPEC_RE) || []).slice(0, 200).map((s) => s.replace(/\s+/g, ''));
 }
 
 // ---------------------------------------------------------------- FFF

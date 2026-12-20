@@ -13,9 +13,9 @@
 import * as jira from '../services/jira.js';
 import { isEco, PROFILE_PROPERTY } from '../services/ecoProfile.js';
 import { evaluateGate, persistGateOutcome } from '../services/approvalsService.js';
-import { getConfig, getAnalysis, getEcoIndex, getApprovalIndex, getGateState, claimDecision, appendLedgerSafe } from '../services/storage.js';
+import { getConfig, getAnalysis, getEcoIndex, getApprovalIndex, getGateState, claimDecision, appendLedgerSafe, LEDGER_ANCHOR_PROPERTY } from '../services/storage.js';
 import { deadline, withTimeout, log, logError } from '../services/http.js';
-import { isRejection } from '../domain/index.js';
+import { isRejection, mergeConfig } from '../domain/index.js';
 import { normalizeIssueKey, truncate } from '../services/util.js';
 
 const BUDGET_MS = 7000;
@@ -133,6 +133,32 @@ async function failurePolicy(issueKey, err) {
   };
 }
 
+/**
+ * RippleGuard's own storage can't be read. Jira still knows whether this is an ECO, so ask it: an ECO is blocked,
+ * anything else moves freely. When Jira can't answer either, stay open so an outage can't freeze the site.
+ */
+async function storageDownPolicy(args, issueKey) {
+  try {
+    const config = mergeConfig({});
+    const [status, issue, profile, anchor] = await withTimeout(
+      Promise.all([
+        targetStatus(args?.transition?.to?.id),
+        jira.getIssue('app', issueKey, jira.ISSUE_FIELDS),
+        jira.getIssueProperty('app', issueKey, PROFILE_PROPERTY).catch(() => null),
+        jira.getIssueProperty('app', issueKey, LEDGER_ANCHOR_PROPERTY).catch(() => null)
+      ]),
+      3000,
+      'gate storage fallback'
+    );
+    if (!isGatedTarget(status, config)) return { result: true };
+    if (!isEco(issue, config) && !profile && !anchor) return { result: true };
+    return { result: false, errorMessage: `RippleGuard: ${issueKey} cannot be released right now. Its approvals could not be read; try again in a few minutes.` };
+  } catch (err) {
+    logError('gate.storageDown', err, { issueKey });
+    return { result: true };
+  }
+}
+
 export async function productionGate(args) {
   const started = Date.now();
   const dl = deadline(BUDGET_MS);
@@ -151,7 +177,7 @@ export async function productionGate(args) {
       return await withTimeout(failurePolicy(issueKey, err), 2000, 'gate fallback');
     } catch (fallbackErr) {
       logError('gate.fallback', fallbackErr, { issueKey });
-      return { result: true };
+      return storageDownPolicy(args, issueKey);
     }
   }
 }

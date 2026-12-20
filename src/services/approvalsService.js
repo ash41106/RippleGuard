@@ -37,6 +37,8 @@ const REV_LABEL_PREFIX = 'rg-rev-';
 export const SUPERSEDED_LABEL = 'rg-superseded';
 const APPROVAL_FIELDS = ['summary', 'status', 'labels', 'assignee', 'parent', 'issuetype', 'resolution'];
 const MAX_APPROVALS = 60;
+/** After this many days the gate asks for a fresh analysis (a warning: it does not block). */
+const STALE_ANALYSIS_DAYS = 14;
 
 /** Jira labels cannot contain spaces; department ids are camelCase identifiers. */
 export const deptLabel = (deptId) => `${DEPT_LABEL_PREFIX}${String(deptId).replace(/[^A-Za-z0-9_-]/g, '')}`;
@@ -184,9 +186,9 @@ export async function listApprovals(as, ecoKey, config) {
 }
 
 /** The current change revision of an ECO, computed from its stored-or-inferred profile. */
-export async function currentRevision(as, issue, config) {
+export async function currentRevision(as, issue, config, analysed = null) {
   const { profile } = await getProfile(as, issue, config);
-  return changeRevision(profile);
+  return changeRevision(profile, analysed);
 }
 
 /* ------------------------------------------------------------------- gate */
@@ -215,7 +217,7 @@ export async function evaluateGate(issueKey, opts = {}) {
   const isTask = issue?.id ? !!(await getApprovalIndex(String(issue.id)).catch(() => null)) : false;
   if (isTask || (!isEco(issue, { ...config, approvalLabel: '' }) && !stored && !opts.storedProfile && !analysis && !ecoIndex)) return notEcoGate();
 
-  const current = changeRevision(profile);
+  const current = changeRevision(profile, analysis?.revision);
   const loaded = opts.loaded || (await loadApprovals(as, ecoKey, config, { ecoIndex, timeoutMs: opts.timeoutMs }));
   const approvals = loaded.approvals.map((a) => ({ ...a }));
 
@@ -301,6 +303,11 @@ export async function evaluateGate(issueKey, opts = {}) {
 
   if (analysis && (analysis.capabilities?.confluence === false || (analysis.warnings || []).some((w) => /search (for open tickets )?failed|not searched/i.test(w)))) {
     warnings.push('The impact analysis ran with an incomplete search, so departments may be missing. Re-run it before relying on this gate.');
+  }
+
+  const ageDays = analysis?.createdAt ? Math.floor((Date.now() - Date.parse(analysis.createdAt)) / 864e5) : 0;
+  if (ageDays >= STALE_ANALYSIS_DAYS && statusCategoryOf(issue?.fields?.status) !== 'done') {
+    warnings.push(`The impact analysis is ${ageDays} days old. Orders or documents added since then are not covered: re-run it before release.`);
   }
 
   const conflicts = analysis?.impacts?.conflicts || [];
@@ -479,7 +486,7 @@ export async function createApprovals({ issueKey, accountId = null, as = 'user' 
   if (!revision?.id) {
     throw new AppError(ErrorCodes.VALIDATION, `The stored analysis of ${ecoKey} predates change-revision tracking. Re-run the impact analysis, then create the approvals.`);
   }
-  const current = await currentRevision(as, issue, config);
+  const current = await currentRevision(as, issue, config, revision);
   if (current.id !== revision.id) {
     const changes = diffSnapshots(revision.snapshot, current.snapshot);
     throw new AppError(

@@ -9,6 +9,8 @@ import { arr, clamp, obj, str, truncate } from './util.js';
 const KIND_SEVERITY = { sop: 0.7, 'work-instruction': 0.6, bom: 0.6, 'test-procedure': 0.5, spec: 0.4, drawing: 0.4, other: 0.3 };
 const KIND_LABEL = { sop: 'SOP', 'work-instruction': 'Work instruction', bom: 'BOM', 'test-procedure': 'Test procedure', spec: 'Specification', drawing: 'Drawing', other: 'Document' };
 const TICKET_SEVERITY = { 'supplier-order': 0.7, 'jsm-request': 0.5, 'work-item': 0.4 };
+/** Documents, and tickets, drawn at most. */
+const MAX_PER_TYPE = 40;
 const round2 = (n) => Math.round(n * 100) / 100;
 
 /**
@@ -19,7 +21,9 @@ const round2 = (n) => Math.round(n * 100) / 100;
 export function buildGraph(analysisLike) {
   const a = obj(analysisLike);
   const p = normalizeProfile(a.profile);
-  const im = normalizeImpacts(a.impacts);
+  // The picture stays readable: the lists in the panel are complete.
+  const full = normalizeImpacts(a.impacts);
+  const im = { ...full, documents: full.documents.slice(0, MAX_PER_TYPE), tickets: full.tickets.slice(0, MAX_PER_TYPE) };
   const risk = obj(a.risk);
   const cls = obj(a.classification);
   const nodes = [];

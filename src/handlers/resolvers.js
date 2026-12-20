@@ -175,7 +175,7 @@ define('panel.saveProfile', async (payload, context) => {
   try {
     const issue = await loadIssue('user', issueKey);
     const { profile: effective } = await getProfile('user', issue, config);
-    analysisStale = !!before && before.revision?.id !== changeRevision(effective).id;
+    analysisStale = !!before && before.revision?.id !== changeRevision(effective, before.revision).id;
   } catch (err) {
     logError('panel.saveProfile.revision', err, { issueKey });
   }
