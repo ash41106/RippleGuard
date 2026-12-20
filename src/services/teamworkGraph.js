@@ -167,7 +167,7 @@ export async function curatedFields(timeoutMs = 5000) {
 export async function selfTest(accountId, timeoutMs = 6000) {
   if (!accountId || !ACCOUNT_RE.test(String(accountId))) return { status: 'skipped', detail: 'current user unknown' };
   const [res, fields] = await Promise.all([assignedWorkload(accountId, timeoutMs), curatedFields(timeoutMs)]);
-  const avail = fields ? `; curated fields: ${fields.slice(0, 20).join(', ') || 'none matched'}` : '';
+  const avail = fields ? `; ${fields.length} curated field(s) available` : '';
   if (fields) log('twg.curated_fields', { fields });
   if (res.status !== 'ok') return { status: 'error', detail: `${res.detail}${avail}` };
   return { status: 'ok', detail: `curated read OK: ${res.count} work item(s) assigned to you${avail}` };
