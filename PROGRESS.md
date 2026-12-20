@@ -24,7 +24,7 @@
 | Demo video script | ✅ Rewritten 2026-12-13 for 3:00, verified-live scenes only | `docs/DEMO_SCRIPT.md` |
 | App registered (`forge register`), `app.rovo` block added, `forge lint` clean | ✅ Done 2026-12-09 | `manifest.yml` |
 | Deploy to a real site + live end-to-end test | ✅ Done 2026-12-09; production v2.3.0 installed on Jira + Confluence | see Log, steps 9–11 |
-| Teamwork Graph work-item query | 🔧 Fixed in code 2026-12-13, not deployed yet | see Log, step 12 |
+| Teamwork Graph work-item query | ✅ Removed 2026-12-20: the site's schema has no such lookup | see Log, step 13 |
 | Devpost text, Marketplace listing, privacy and support pages | ✅ Drafted 2026-12-13 | `docs/submission/` |
 | Rovo chat, MCP tool call, label autopilot on the live site | ⚠️ Not verified | see Open items |
 | Installation link (developer console → Distribution) | ⏳ Pending | — |
@@ -68,6 +68,12 @@
 | `redlines:{KEY}` | redline bookkeeping |
 
 ## Log
+
+### 2026-12-20, Step 13: live check of step 12 (the removal below is not deployed yet)
+- Step 12 was deployed. Live logs: `node(id:)` is undefined too, and no curated field looks up a single work item, so `workItem()` was removed.
+- Verified live on ENG-3: analysis (risk 100, 4 documents, 1 ticket, 1 conflict), the "Used in" card, and Teamwork Graph workload for 2/2 users.
+- Linked-page (depth-2) queries run without errors but returned 0 pages for the 4 sample documents.
+- Diagnostics shows the curated field count only; the full list is in the logs. PRIVACY.md now says the developer can read operational logs.
 
 ### 2026-12-13, Step 12: Teamwork Graph fix and submission drafts (not deployed yet)
 - `jiraWorkItem(id:)` does not exist on the live schema. `workItem()` now uses `node(id:)`; if that fails too it reports `unsupported`, which no longer becomes the analysis's "first error" or a Teamwork Graph warning.
@@ -227,8 +233,8 @@ Still open: re-score with a fresh strict tester, UI mock scenarios for the new s
 - [ ] **Rovo chat** could not be opened on the test site; the agent, skill and actions are untested live.
 - [ ] **MCP:** call `check-change-impact` from an external client.
 - [ ] **What-If Simulator and Part Hold Lookup:** click through on the live site before recording.
-- [ ] **Teamwork Graph:** after deploying step 12, confirm in Diagnostics whether `node(id:)` works and which curated fields exist; confirm linked-page (depth-2) discovery returns pages.
-- [ ] **v2.3.0 features:** check the new Settings cards, the "Used in" card and CSV import live.
+- [ ] **Teamwork Graph:** linked-page (depth-2) discovery has not returned a page live yet.
+- [ ] **v2.3.0 features:** check the new Settings cards and CSV import live.
 - [ ] **Leftover development install** on Jira shows a second "Dev" RippleGuard in menus (uninstall failed with `fetch failed`).
 - [ ] **Dashboard scale:** `page.getDashboard` loads up to 500 analyses. Paginate if this becomes slow.
 

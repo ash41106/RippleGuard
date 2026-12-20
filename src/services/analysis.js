@@ -138,7 +138,6 @@ export async function gatherImpacts(ctx) {
     capabilities.confluence || approverIds.length
       ? enrichSafe({
           cloudId,
-          issueId: ecoIssueId,
           pageIds: documents.filter((d) => d.depth === 1).slice(0, 5).map((d) => d.id),
           // always include the initiating user so at least one real graph read happens even before approvers are configured
           accountIds: unique([...approverIds, accountId].filter(Boolean)),

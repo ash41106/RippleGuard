@@ -12,7 +12,6 @@ const CLOUD_ID_RE = /^[a-zA-Z0-9-]{8,64}$/;
 const NUM_RE = /^\d+$/;
 const ACCOUNT_RE = /^[A-Za-z0-9:_-]{6,128}$/;
 
-export const issueAri = (cloudId, issueId) => `ari:cloud:jira:${cloudId}:issue/${issueId}`;
 export const pageAri = (cloudId, pageId) => `ari:cloud:confluence:${cloudId}:page/${pageId}`;
 export const userAri = (accountId) => `ari:cloud:identity::user/${accountId}`;
 
@@ -122,30 +121,6 @@ export async function assignedWorkload(accountId, timeoutMs = 5000) {
 }
 
 /**
- * The ECO work item itself - confirms the graph has indexed it.
- * Live sites reject `jiraWorkItem(id:)` ("Field 'jiraWorkItem' ... is undefined"), so this uses the
- * standard `node(id:)` lookup. If no variant works the check is reported as 'unsupported': it is an
- * optional confirmation, so it must not turn the whole enrichment into a warning.
- */
-export async function workItem(cloudId, issueId, timeoutMs = 5000) {
-  const ari = lit(issueAri(cloudId, issueId));
-  const res = await tryVariants(
-    'rippleguard_work_item',
-    [
-      `query rippleguard_work_item { node(id: ${ari}) { __typename id ... on JiraIssue { key summary webUrl } } }`,
-      `query rippleguard_work_item { node(id: ${ari}) { __typename id } }`
-    ],
-    timeoutMs
-  );
-  if (!res.data) return { status: 'unsupported', items: [], detail: res.error };
-  const node = res.data.node;
-  const items = collectNodes(res.data);
-  // A node with only an id still proves the graph has indexed the work item.
-  if (!items.length && node?.id) items.push({ id: node.id, key: null, title: null, url: null, type: node.__typename || 'JiraIssue' });
-  return { status: 'ok', items, detail: 'work item indexed' };
-}
-
-/**
  * Lists the root query fields whose names start with jiraWorkItem / atlassianUser / confluencePage,
  * so Diagnostics shows which curated fields this site really offers. Returns null if introspection is off.
  */
@@ -181,10 +156,10 @@ export function pageIdFromAri(ari) {
 
 /**
  * Enrich an analysis with graph data.
- * @param {{ cloudId, issueId, pageIds: string[], accountIds: string[], mode: 'user'|'app', timeoutMs?: number }} input
+ * @param {{ cloudId, pageIds: string[], accountIds: string[], mode: 'user'|'app', timeoutMs?: number }} input
  * @returns {Promise<{ status, items, detail, documents: any[], workload: Record<string, number> }>}
  */
-export async function enrich({ cloudId, issueId, pageIds = [], accountIds = [], mode = 'user', timeoutMs = 6000 }) {
+export async function enrich({ cloudId, pageIds = [], accountIds = [], mode = 'user', timeoutMs = 6000 }) {
   const empty = { items: [], documents: [], workload: {} };
   if (mode !== 'user') return { status: 'skipped', detail: 'Teamwork Graph runs as the user only; skipped in app mode', ...empty };
   if (!cloudId || !CLOUD_ID_RE.test(cloudId)) return { status: 'skipped', detail: 'cloudId unavailable', ...empty };
@@ -199,8 +174,7 @@ export async function enrich({ cloudId, issueId, pageIds = [], accountIds = [], 
   const pages = pageIds.filter((id) => NUM_RE.test(String(id))).slice(0, 5);
   const users = accountIds.filter((id) => ACCOUNT_RE.test(String(id))).slice(0, 12);
 
-  const [wi, linked, loads] = await Promise.all([
-    issueId && NUM_RE.test(String(issueId)) ? workItem(cloudId, issueId, left()) : Promise.resolve({ status: 'skipped', items: [] }),
+  const [linked, loads] = await Promise.all([
     mapLimitSettled(pages, 3, async (pid) => ({ pid, res: await linkedPages(cloudId, pid, left()) })),
     mapLimitSettled(users, 4, async (aid) => ({ aid, res: await assignedWorkload(aid, left()) }))
   ]);
@@ -221,19 +195,17 @@ export async function enrich({ cloudId, issueId, pageIds = [], accountIds = [], 
   }
   const items = [
     ...documents.map((d) => ({ kind: 'document', ...d })),
-    ...Object.entries(workload).map(([accountId, count]) => ({ kind: 'workload', accountId, count, source: 'teamwork-graph' })),
-    ...(wi.items || []).map((n) => ({ kind: 'work-item', ...n, source: 'teamwork-graph' }))
+    ...Object.entries(workload).map(([accountId, count]) => ({ kind: 'workload', accountId, count, source: 'teamwork-graph' }))
   ];
   const linkedErrors = linked.filter((r) => !r.ok || r.value.res.status === 'error').length;
   const firstError = [ ...loads.map((r) => (!r.ok ? r.error?.message : r.value.res.status === 'error' ? r.value.res.detail : null))]
     .find(Boolean);
   const detail = [
-    `work item: ${wi.status}`,
     `${documents.length} depth-2 page(s) from ${pages.length} source page(s)${linkedErrors ? ` (${linkedErrors} query error(s))` : ''}`,
     `workload for ${Object.keys(workload).length}/${users.length} user(s)`,
     firstError ? `first error: ${String(firstError).slice(0, 160)}` : null
   ].filter(Boolean).join('; ');
-  const status = documents.length || Object.keys(workload).length || (wi.items || []).length ? 'ok' : 'empty';
+  const status = documents.length || Object.keys(workload).length ? 'ok' : 'empty';
   log('twg.enrich', { status, detail });
   return { status, items, detail, documents, workload };
 }

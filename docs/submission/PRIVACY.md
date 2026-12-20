@@ -1,11 +1,11 @@
 # RippleGuard Privacy Policy
 
-_Last updated: 13 December 2026_
+_Last updated: 20 December 2026_
 
 RippleGuard is an Atlassian Forge app for Jira and Confluence Cloud. This policy explains what data it handles and where that data goes.
 
 ## Summary
-RippleGuard **runs on Atlassian**. It has no external servers, makes no calls outside Atlassian, and the developer cannot see your data.
+RippleGuard **runs on Atlassian**. It has no external servers, and makes no calls outside Atlassian. The developer has no access to the app's stored data, but can read the app's operational logs (see Sharing).
 
 ## What data RippleGuard reads
 When someone uses the app, it reads, with that person's permissions or, for background tasks, filtered by them:
@@ -29,7 +29,7 @@ It also writes to your Jira and Confluence: approval sub-tasks, comments, issue 
 Narrative summaries are produced with **Forge LLM**, which Atlassian hosts. Prompts and responses are not sent to any third party by RippleGuard. An administrator can turn AI summaries off in Settings; the app then uses a fixed template.
 
 ## Sharing
-RippleGuard does not sell, share or transfer data to anyone. It sends no analytics or telemetry to the developer. Operational logs exist only in Atlassian's Forge logging, which Atlassian controls.
+RippleGuard does not sell, share or transfer data to anyone. It sends no analytics or telemetry to the developer. The app writes operational logs to Atlassian's Forge logging. The developer can read these to fix problems. They contain technical details such as issue keys, user account IDs, counts, timings and error messages, and sample-page titles if loading sample data fails.
 
 ## Retention and deletion
 Data in Forge storage stays until an administrator uses Reset in the app or uninstalls the app. On uninstall, Atlassian deletes the app's Forge storage according to its Forge data-retention rules. Content RippleGuard wrote into Jira and Confluence remains there as ordinary issues, comments and pages, and you can delete it like any other content.
