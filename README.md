@@ -18,9 +18,7 @@
 
 <br/><br/>
 
-<!-- VIDEO: when the YouTube link exists, replace VIDEO_URL and remove these two comment lines.
-<a href="VIDEO_URL"><img src="docs/assets/video-poster.jpg" alt="Watch the RippleGuard demo, 2 minutes 57 seconds" width="92%"/></a>
--->
+<a href="https://youtu.be/5T0sHzvMTo4"><img src="docs/assets/video-thumbnail.png" alt="Watch the RippleGuard demo, 2 minutes 57 seconds" width="92%"/></a>
 
 </div>
 
