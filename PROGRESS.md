@@ -27,7 +27,7 @@
 | Teamwork Graph work-item query | ✅ Removed 2026-12-20: the site's schema has no such lookup | see Log, step 13 |
 | Devpost text, Marketplace listing, privacy and support pages | ✅ Drafted 2026-12-13 | `docs/submission/` |
 | Rovo chat, two of the four MCP tools, label autopilot on the live site | ⚠️ Not verified | see Open items |
-| Installation link (developer console → Distribution) | ⏳ Pending | — |
+| Installation link (developer console → Distribution) | ✅ Sharing with anyone; link is in `docs/submission/DEVPOST.md` | — |
 | Demo video recorded (2:57); YouTube upload and Devpost form | ⏳ Pending | — |
 | Marketplace listing submission (bonus) | ⏳ Pending | — |
 
@@ -227,7 +227,7 @@ Still open: re-score with a fresh strict tester, UI mock scenarios for the new s
    npm run deploy:prod
    ```
 3. **Submission checklist** (deadline Dec 22, 2026, 12:00 PT):
-   - [ ] Developer console → Distribution → start sharing, copy the installation link.
+   - [x] Developer console → Distribution → start sharing, copy the installation link.
    - [x] Capture live screenshots (`docs/SCREENSHOTS.md`) and enable them in the README.
    - [x] Record the demo (2:57).
    - [ ] Upload it to YouTube, then enable the video block at the top of `README.md`.
