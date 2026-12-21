@@ -28,7 +28,7 @@
 | Devpost text, Marketplace listing, privacy and support pages | ✅ Drafted 2026-12-13 | `docs/submission/` |
 | Rovo chat, two of the four MCP tools, label autopilot on the live site | ⚠️ Not verified | see Open items |
 | Installation link (developer console → Distribution) | ✅ Sharing with anyone; link is in `docs/submission/DEVPOST.md` | — |
-| Demo video recorded (2:57); YouTube upload and Devpost form | ⏳ Pending | — |
+| Demo video uploaded (2:57): https://youtu.be/5T0sHzvMTo4; Devpost form | ⏳ Pending | — |
 | Marketplace listing submission (bonus) | ⏳ Pending | — |
 
 ## What exists (feature inventory)
